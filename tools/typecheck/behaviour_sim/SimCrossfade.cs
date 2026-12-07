@@ -470,6 +470,20 @@ public static class SimCrossfade
 
     // ───────── Prefab ビルダーの確認 ─────────
 
+    /// <summary>子をたどって、その型の部品を全部集める(検査用の Unity の代わりは一括で探せないため)。</summary>
+    static List<T> CollectAll<T>(GameObject root) where T : Component
+    {
+        var found = new List<T>();
+        if (root == null) return found;
+
+        T here = root.GetComponent<T>();
+        if (here != null) found.Add(here);
+
+        Transform t = root.transform;
+        for (int i = 0; i < t.childCount; i++) found.AddRange(CollectAll<T>(t.GetChild(i).gameObject));
+        return found;
+    }
+
     static T FindIn<T>(GameObject root, string name) where T : Component
     {
         if (root == null) return null;
@@ -1267,6 +1281,41 @@ public static class SimCrossfade
                 Check(!b0.enabled, preference + ": 重ねない構成では B を止める");
                 Equal(0, core.Screen.ExtraSpeakersB.Length, preference + ": B は登録しない");
             }
+        });
+
+        Sim.Scenario("[レーザー試し] 「使う」の当たり判定を付けずに組め、ボタンは UI で押せるようにつながっている", () =>
+        {
+            var root = new GameObject("LaserPanel");
+            SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.ResetCounters();
+            SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.UseInteract = false;
+            try
+            {
+                SmartMediaPlatform.World.EditorTools.UdonMediaPanelBuilder.BuildWallPanel(root, "Panel");
+            }
+            finally
+            {
+                SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.UseInteract = true;
+            }
+
+            Equal(0, CollectAll<UdonMediaControlButton>(root).Count, "「使う」の部品が 1 つも無い");
+            Equal(0, CollectAll<SmartMediaPlatform.World.Udon.UI.UdonValueStrip>(root).Count, "バーの区画も無い(つまみで動かす)");
+
+            var canvases = CollectAll<Canvas>(root);
+            var canvas = canvases.Count > 0 ? canvases[0] : null;
+            Check(canvas != null, "Canvas がある");
+            var box = canvas != null ? canvas.GetComponent<BoxCollider>() : null;
+            Check(box != null && !box.isTrigger, "Canvas の当たり判定は、すり抜けない形");
+
+            int buttons = CollectAll<UnityEngine.UI.Button>(root).Count;
+            int attempted = SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.BindCount
+                            + SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.BindFailures;
+            Check(buttons > 30, "ボタンがある(" + buttons + " 個)");
+
+            // 検査用の Unity の代わりは、つないだ先を覚えられない。ここでは「全部のボタンにつなぎに行った」ことを見る。
+            Check(attempted >= buttons, "どのボタンにも UI で押したときの行き先をつなぎに行っている("
+                  + attempted + " / " + buttons + ")");
+
+            Check(SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.UseInteract, "組み立てのあと、ふだんの形に戻っている");
         });
     }
 

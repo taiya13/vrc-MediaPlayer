@@ -578,9 +578,11 @@ namespace SmartMediaPlatform.World.EditorTools
             // ── <b>透けない板にします</b>(2026-09-28)。
             //    半透明だと、下の一覧・音量・ボタンの文字が透けて混ざり、どちらも読めませんでした。
             //    ボタンの面も板より一段暗くして、形が見えるようにします。
+            // レーザーで操作する形では、シートの地がポインターを受け止める
+            // (ボタンの隙間を押したときに、奥の一覧まで抜けないように)。
             UdonWorldUiKit.GlassCard(
                 sheet, "Back", 0f, 0f, width, sheetHeight,
-                UdonMediaTheme.SheetSolid, UdonMediaTheme.RadiusLarge).raycastTarget = false;
+                UdonMediaTheme.SheetSolid, UdonMediaTheme.RadiusLarge).raycastTarget = !UdonWorldUiKit.UseInteract;
 
             // つまんで下ろす取っ手。<b>形だけ</b>ですが、
             // 「これは下から出てきた板だ」と伝えるのはこの 1 本です。

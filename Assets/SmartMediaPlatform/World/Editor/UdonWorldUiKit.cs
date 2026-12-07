@@ -664,6 +664,7 @@ namespace SmartMediaPlatform.World.EditorTools
         public static bool AddInteract(
             Button button, UdonSharpBehaviour target, string eventName, string caption)
         {
+            if (!UseInteract) return false;
             if (button == null || target == null) return false;
 
             GameObject host = button.gameObject;
@@ -751,6 +752,21 @@ namespace SmartMediaPlatform.World.EditorTools
         /// </summary>
         public const bool ShowInteractText = false;
 
+        /// <summary>
+        /// <b>「使う」の当たり判定を付けるか。</b>2026-12-07。
+        ///
+        /// false にすると、ボタン・バー・入力欄は<b>uGUI(VRChat の UI ポインター)だけ</b>で操作する形に組みます。
+        /// VR でレーザーが出て、指したボタンが明るくなり、バーをつまんで動かせる、普通のワールドと同じ操作です。
+        /// 以前この形が実機で効かなかったので「使う」に切り替えましたが、原因の候補として
+        /// <list type="bullet">
+        /// <item>「使う」の当たり判定がパネルの前に何百個も並び、レーザーをさえぎっていた</item>
+        /// <item>Canvas の当たり判定が「すり抜ける」(trigger)型で、UI ポインターに拾われていなかった</item>
+        /// </list>
+        /// があるので、試し用のパネルでは両方を外します(<see cref="WorldCanvas"/> も参照)。
+        /// 組み立てる間だけ切り替え、終わったら必ず true に戻してください。
+        /// </summary>
+        public static bool UseInteract = true;
+
         /// <summary>「使う」が届く距離(m)。</summary>
         public const float InteractDistance = 5f;
 
@@ -777,6 +793,9 @@ namespace SmartMediaPlatform.World.EditorTools
             bool invert, UdonSharpBehaviour target, string eventName, string caption)
         {
             if (segments < 2) segments = 2;
+
+            // レーザーで操作する形では、バーは uGUI のつまみで動かすので、区画は並べない。
+            if (!UseInteract) return null;
 
             RectTransform root = Place(parent, name, x, y, width, height);
 
@@ -868,6 +887,9 @@ namespace SmartMediaPlatform.World.EditorTools
             Transform parent, string name, float x, float y, float width, float height,
             UdonSharpBehaviour target, string eventName, string caption)
         {
+            // レーザーで操作する形では、入力欄や行そのものが uGUI で押されるので要らない。
+            if (!UseInteract) return null;
+
             RectTransform rect = Place(parent, name, x, y, width, height);
 
             // 一段手前に出して、下にある部品との取り合いを避ける。
@@ -917,6 +939,7 @@ namespace SmartMediaPlatform.World.EditorTools
 
             // uGUI 側(将来ポインターが通るようになったとき用)。
             Bind(button, target, eventName);
+            if (!UseInteract) return button;
 
             GameObject host = button.gameObject;
             var rect = host.GetComponent<RectTransform>();
@@ -1045,7 +1068,10 @@ namespace SmartMediaPlatform.World.EditorTools
             //    <b>つまみ・スクロール・音量が実機でまったく動かない</b>状態が続いていました
             //    (押せるものは押せるので、原因が見えにくい)。
             var collider = go.AddComponent<BoxCollider>();
-            collider.isTrigger = true;
+
+            // 「使う」で操作する形では、すり抜ける当たり判定にする(体がぶつからないように)。
+            // レーザーで操作する形では、UI ポインターが拾えるよう、すり抜けない当たり判定にする。
+            collider.isTrigger = UseInteract;
             collider.size = new Vector3(width, height, 0.01f / metersPerPixel);
             collider.center = Vector3.zero;
 

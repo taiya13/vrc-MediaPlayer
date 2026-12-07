@@ -88,6 +88,11 @@ namespace SmartMediaPlatform.World.EditorTools
         private const string ExtraPanelMenuPath =
             "Tools/Smart Media Platform/操作パネルを追加で作る (2 枚目以降・任意)";
 
+        private const string LaserPanelMenuPath =
+            "Tools/Smart Media Platform/試し:レーザーで操作するパネルを作る";
+
+        private const string LaserPanelPrefabPath = PrefabFolder + "/MediaWallPanel_Laser.prefab";
+
         /// <summary>この Prefab が使う UdonSharpBehaviour。プログラムを先に作る対象。</summary>
         private static Type[] BehaviourTypes()
         {
@@ -213,6 +218,59 @@ namespace SmartMediaPlatform.World.EditorTools
         /// シーンに置いたら Inspector の <c>Core</c> に、
         /// シーンの SmartMediaPlayer を挿してください。
         /// </summary>
+        /// <summary>
+        /// <b>試し:VR のレーザー(UI ポインター)で操作する壁パネル。</b>2026-12-07。
+        /// 「使う」の当たり判定を付けずに組みます(<see cref="UdonWorldUiKit.UseInteract"/>)。
+        /// シーンに置いて Core に SmartMediaPlayer を挿し、VR でレーザーが出るか・押せるかを確かめるためのもの。
+        /// </summary>
+        [MenuItem(LaserPanelMenuPath, false, -89)]
+        public static void CreateLaserPanel()
+        {
+            _needsCompile = false;
+
+            var report = UdonSharpProgramAssetFactory.EnsureProgramAssets(
+                UdonMediaPanelBuilder.BehaviourTypes());
+
+            if (report.HasCreated && !UdonSharpProgramAssetFactory.TryCompile())
+            {
+                string notice = UdonSharpSceneUtility.RecompileInstruction(LaserPanelMenuPath);
+                EditorUtility.DisplayDialog("Smart Media Platform", notice, "OK");
+                return;
+            }
+
+            UdonWorldUiKit.ResetCounters();
+            UdonMediaPanelBuilder.ResetNeedsCompile();
+            _syncFailures = 0;
+
+            GameObject prefab = null;
+            UdonWorldUiKit.UseInteract = false;
+            try
+            {
+                var root = new GameObject("MediaWallPanel_Laser");
+                UdonMediaPanel panel = UdonMediaPanelBuilder.BuildWallPanel(root, "Panel");
+                if (Abort(root, LaserPanelMenuPath)) return;
+                if (panel != null) panel.PanelName = "Smart Media Player(レーザー試し)";
+                prefab = SavePrefab(root, LaserPanelPrefabPath);
+            }
+            finally
+            {
+                // ほかの組み立てに持ち越さない。
+                UdonWorldUiKit.UseInteract = true;
+            }
+
+            EditorUtility.DisplayDialog(
+                "Smart Media Platform",
+                "レーザーで操作する試しのパネルを作りました。\n"
+                + LaserPanelPrefabPath + "\n\n"
+                + "1. シーンへドラッグして置く\n"
+                + "2. Inspector の Core に、シーンの SmartMediaPlayer を入れる\n"
+                + "3. ワールドに入り、VR でパネルを指してレーザーが出るか・押せるかを試す",
+                "OK");
+
+            Selection.activeObject = prefab;
+            if (prefab != null) EditorGUIUtility.PingObject(prefab);
+        }
+
         [MenuItem(ExtraPanelMenuPath, false, -90)]
         public static void CreateExtraPanels()
         {
