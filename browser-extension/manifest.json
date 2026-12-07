@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Smart Media Platform カタログ作り",
+  "version": "0.1.0",
+  "description": "YouTube を見ながら曲を集め、曲の終わりを記録し、Unity の Assets にそのまま置けるカタログを書き出す。",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["https://www.youtube.com/*", "https://music.youtube.com/*", "https://m.youtube.com/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "action": { "default_popup": "popup.html", "default_title": "カタログ作り" },
+  "options_page": "manager.html",
+  "commands": {
+    "add-video": {
+      "suggested_key": { "default": "Alt+Shift+A" },
+      "description": "見ている動画をリストに入れる"
+    },
+    "mark-song-end": {
+      "suggested_key": { "default": "Alt+Shift+E" },
+      "description": "いまの位置を「曲の終わり」として記録する"
+    }
+  }
+}

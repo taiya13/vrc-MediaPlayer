@@ -1,0 +1,191 @@
+import { chooseFolder, checkFolder, ensurePermission, rememberedFolder, writeCatalog } from "./lib/assets-folder.js";
+import { checkCatalogName, formatSeconds, guidFor, parseBackup, removeItem, upsertItem } from "./lib/catalog.js";
+import { fillDatalist, KNOWN_GENRES } from "./lib/genres.js";
+import { loadCatalog, onCatalogChanged, saveCatalog, updateCatalog } from "./lib/store.js";
+import { buildBackupJson, buildCatalogFiles, localTimestamp, randomGuid } from "./lib/unity.js";
+import { watchUrl } from "./lib/youtube.js";
+import { buildZip } from "./lib/zip.js";
+
+const $ = (id) => document.getElementById(id);
+const canWriteDirectly = typeof window.showDirectoryPicker === "function";
+
+let folder = null;
+
+function render(catalog) {
+  if (document.activeElement !== $("name")) $("name").value = catalog.name;
+
+  const marked = catalog.items.filter((item) => item.songEndSeconds !== null).length;
+  $("count").textContent = catalog.items.length + " 曲(曲の終わり記録済み " + marked + ")";
+  $("empty").hidden = catalog.items.length > 0;
+  $("table").hidden = catalog.items.length === 0;
+  $("write").disabled = !folder || catalog.items.length === 0;
+  $("zip").disabled = catalog.items.length === 0;
+
+  fillDatalist($("artists"), catalog.items.map((item) => item.artist));
+  fillDatalist($("genres"), [...KNOWN_GENRES, ...catalog.items.map((item) => item.genre)]);
+
+  $("rows").replaceChildren(...catalog.items.map((item, index) => row(item, index)));
+}
+
+function row(item, index) {
+  const tr = document.createElement("tr");
+
+  tr.append(cell(String(index + 1), "num"));
+  for (const [field, list] of [["title", ""], ["artist", "artists"], ["genre", "genres"]]) {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.value = item[field];
+    if (field === "title") input.placeholder = item.id;
+    if (list) input.setAttribute("list", list);
+    input.addEventListener("change", () => updateCatalog((catalog) => upsertItem(catalog, { id: item.id, [field]: input.value })));
+    const td = document.createElement("td");
+    td.append(input);
+    tr.append(td);
+  }
+
+  tr.append(cell(item.durationSeconds ? formatSeconds(item.durationSeconds) : "-", "num"));
+  tr.append(cell(item.songEndSeconds === null ? "未記録" : formatSeconds(item.songEndSeconds), "num"));
+
+  const actions = document.createElement("td");
+  actions.className = "row";
+  const open = document.createElement("a");
+  open.href = watchUrl(item.id);
+  open.target = "_blank";
+  open.rel = "noopener";
+  open.textContent = "開く";
+  const remove = document.createElement("button");
+  remove.textContent = "外す";
+  remove.addEventListener("click", () => {
+    if (confirm("「" + (item.title || item.id) + "」をリストから外しますか?")) {
+      updateCatalog((catalog) => removeItem(catalog, item.id));
+    }
+  });
+  actions.append(open, remove);
+  tr.append(actions);
+  return tr;
+}
+
+function cell(text, className) {
+  const td = document.createElement("td");
+  td.textContent = text;
+  if (className) td.className = className;
+  return td;
+}
+
+function say(message, ok) {
+  $("export-message").textContent = message;
+  $("export-message").className = "message " + (ok ? "ok" : "bad");
+}
+
+// ダウンロードの名前に日本語を含めると、Chromium によっては「download」に置き換えられる。
+// zip の中の名前は UTF-8 なので日本語のままでよく、外側の名前だけ英数字にする。
+function downloadName(catalogName, suffix) {
+  return (/^[A-Za-z0-9 _.-]+$/.test(catalogName) ? catalogName : "catalog") + suffix;
+}
+
+function download(fileName, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// guid は名前ごとに 1 度だけ作る。Unity 側に .asset.meta が既にあれば、その guid に合わせる。
+function filesFor(catalog, existingGuid) {
+  if (existingGuid) catalog.guids[catalog.name] = existingGuid;
+  const guid = guidFor(catalog, catalog.name, randomGuid);
+  return buildCatalogFiles(catalog, guid, localTimestamp(new Date()));
+}
+
+function showFolder() {
+  $("folder").textContent = !canWriteDirectly
+    ? "このブラウザでは直接書き込めません。zip を使ってください。"
+    : folder ? "選択中: " + folder.name : "まだ選んでいません";
+  $("choose").disabled = !canWriteDirectly;
+}
+
+async function start() {
+  if (canWriteDirectly) folder = await rememberedFolder();
+  showFolder();
+
+  $("name").addEventListener("change", async () => {
+    const name = $("name").value;
+    const problem = checkCatalogName(name);
+    $("name-note").textContent = problem;
+    if (!problem) await updateCatalog((catalog) => { catalog.name = name; });
+  });
+
+  $("choose").addEventListener("click", async () => {
+    try {
+      const chosen = await chooseFolder();
+      const problem = await checkFolder(chosen);
+      folder = chosen;
+      showFolder();
+      say(problem || "Assets フォルダを覚えました。", !problem);
+      render(await loadCatalog());
+    } catch (error) {
+      if (error.name !== "AbortError") say(String(error.message || error), false);
+    }
+  });
+
+  $("write").addEventListener("click", async () => {
+    try {
+      if (!(await ensurePermission(folder))) return say("フォルダへの書き込みが許可されませんでした。", false);
+      const problem = await checkFolder(folder);
+      if (problem && !confirm(problem + "\n\nそれでも書き出しますか?")) return;
+
+      const catalog = await loadCatalog();
+      const result = await writeCatalog(folder, catalog, (existingGuid) => filesFor(catalog, existingGuid));
+      if (result.ok) await saveCatalog(catalog);
+      say(result.message, result.ok);
+    } catch (error) {
+      say("書き出せませんでした: " + (error.message || error), false);
+    }
+  });
+
+  $("zip").addEventListener("click", async () => {
+    const catalog = await loadCatalog();
+    const files = filesFor(catalog, "");
+    await saveCatalog(catalog);
+    download(downloadName(catalog.name, "_unity.zip"), buildZip(files, new Date()), "application/zip");
+    say("zip を作りました。中の SmartMediaPlatform_Data フォルダを Assets へドラッグしてください。", true);
+  });
+
+  $("backup").addEventListener("click", async () => {
+    const catalog = await loadCatalog();
+    download(downloadName(catalog.name, ".browser.json"), buildBackupJson(catalog), "application/json");
+  });
+
+  $("restore").addEventListener("click", () => $("restore-file").click());
+  $("restore-file").addEventListener("change", async () => {
+    const file = $("restore-file").files[0];
+    $("restore-file").value = "";
+    if (!file) return;
+
+    const { catalog, error, skipped } = parseBackup(await file.text());
+    if (!catalog) return say(error, false);
+
+    const current = await loadCatalog();
+    if (!confirm("いまのリスト(" + current.items.length + " 曲)を、予備の " + catalog.items.length + " 曲で置き換えますか?")) return;
+    await saveCatalog(catalog);
+    say("予備から戻しました。" + (skipped ? "読めなかった行が " + skipped + " 行ありました。" : ""), true);
+  });
+
+  onCatalogChanged((catalog) => {
+    // 入力中に書き換えると、打っている途中の文字が消える。外れたときにまとめて描き直す。
+    if (document.activeElement && $("rows").contains(document.activeElement)) {
+      document.activeElement.addEventListener("blur", async () => render(await loadCatalog()), { once: true });
+      return;
+    }
+    render(catalog);
+  });
+
+  render(await loadCatalog());
+}
+
+start();

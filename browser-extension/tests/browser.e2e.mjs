@@ -1,0 +1,237 @@
+// 本物の Chromium に拡張機能を読み込んで、通しで動かす。
+// YouTube には繋がず、youtube.com への通信を偽のページ(<video> 1 つ)で差し替える。
+//   node tests/browser.e2e.mjs
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
+
+const EXTENSION = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const VIDEO_ID = "dQw4w9WgXcQ";
+const MEDIA_SECONDS = 25;
+
+function silentWav(seconds) {
+  const rate = 8000;
+  const samples = rate * seconds;
+  const buffer = Buffer.alloc(44 + samples, 128);
+  buffer.write("RIFF", 0);
+  buffer.writeUInt32LE(36 + samples, 4);
+  buffer.write("WAVEfmt ", 8);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(rate, 24);
+  buffer.writeUInt32LE(rate, 28);
+  buffer.writeUInt16LE(1, 32);
+  buffer.writeUInt16LE(8, 34);
+  buffer.write("data", 36);
+  buffer.writeUInt32LE(samples, 40);
+  return buffer;
+}
+
+const fakeWatchPage = `<!doctype html><meta charset="utf-8"><title>(2) テスト曲 / 歌手 - YouTube</title>
+<div id="movie_player" class="html5-video-player"><video class="html5-main-video" src="/fake-media.wav" preload="auto"></video></div>`;
+
+const userData = mkdtempSync(path.join(tmpdir(), "smp-ext-"));
+const context = await chromium.launchPersistentContext(userData, {
+  channel: "chromium",
+  headless: true,
+  args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
+});
+
+const errors = [];
+const results = [];
+async function step(name, work) {
+  await work();
+  results.push(name);
+  console.log("ok - " + name);
+}
+
+try {
+  await context.route("https://www.youtube.com/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/fake-media.wav") {
+      // シークできるように部分取得(Range)に応える。
+      const media = silentWav(MEDIA_SECONDS);
+      const range = /bytes=(\d+)-(\d*)/.exec(route.request().headers().range || "");
+      const from = range ? Number(range[1]) : 0;
+      const to = range && range[2] ? Number(range[2]) : media.length - 1;
+      return route.fulfill({
+        status: range ? 206 : 200,
+        headers: {
+          "content-type": "audio/wav",
+          "accept-ranges": "bytes",
+          ...(range ? { "content-range": `bytes ${from}-${to}/${media.length}` } : {}),
+        },
+        body: media.subarray(from, to + 1),
+      });
+    }
+    return route.fulfill({ status: 200, contentType: "text/html; charset=utf-8", body: fakeWatchPage });
+  });
+
+  let [worker] = context.serviceWorkers();
+  if (!worker) worker = await context.waitForEvent("serviceworker");
+  const extensionId = new URL(worker.url()).host;
+  const base = `chrome-extension://${extensionId}/`;
+
+  const youtube = await context.newPage();
+  await youtube.goto(`https://www.youtube.com/watch?v=${VIDEO_ID}&t=1s`);
+  await youtube.waitForFunction(() => document.querySelector("video").readyState >= 1, null, { polling: 100 });
+  await youtube.evaluate(() => { document.querySelector("video").currentTime = 22.34; });
+  await youtube.waitForFunction(() => Math.abs(document.querySelector("video").currentTime - 22.34) < 0.05, null, { polling: 100 });
+
+  const manager = await context.newPage();
+  manager.on("pageerror", (error) => errors.push("manager: " + error.message));
+  manager.on("console", (message) => { if (message.type() === "error") errors.push("manager: " + message.text()); });
+  await manager.goto(base + "manager.html");
+
+  // 拡張機能のページの中で actions.js を呼ぶ(本物の chrome.scripting で YouTube のタブを読む)。
+  const call = (name, ...args) => manager.evaluate(async ({ name, args }) => {
+    const actions = await import("./lib/actions.js");
+    const [tab] = await chrome.tabs.query({ url: "https://www.youtube.com/*" });
+    return name === "nudgeSongEnd" ? actions.nudgeSongEnd(...args) : actions[name](tab, ...args);
+  }, { name, args });
+
+  await step("動画をリストに入れると、タブ名から曲名・動画から長さが入る", async () => {
+    const result = await call("addVideo");
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.item.id, VIDEO_ID);
+    assert.equal(result.item.title, "テスト曲 / 歌手");
+    assert.equal(result.item.durationSeconds, MEDIA_SECONDS);
+  });
+
+  await step("曲の終わりを記録すると、いまの再生位置が 0.1 秒単位で入る", async () => {
+    const result = await call("markSongEnd");
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.item.songEndSeconds, 22.3);
+    assert.equal(result.item.videoSecondsAtMark, MEDIA_SECONDS);
+  });
+
+  await step("±0.5 秒で直せて、動画の長さを越えると断られる", async () => {
+    assert.equal((await call("nudgeSongEnd", VIDEO_ID, 0.5)).item.songEndSeconds, 22.8);
+    for (let i = 0; i < 4; i++) await call("nudgeSongEnd", VIDEO_ID, 0.5);
+    const over = await call("nudgeSongEnd", VIDEO_ID, 0.5);
+    assert.equal(over.ok, false);
+    assert.equal(over.item.songEndSeconds, 24.8);
+    await call("nudgeSongEnd", VIDEO_ID, -2.5);
+  });
+
+  await step("「確かめる」で記録した位置の 5 秒前へ飛ぶ", async () => {
+    const result = await call("previewSongEnd");
+    assert.equal(result.ok, true, result.message);
+    const time = await youtube.evaluate(() => document.querySelector("video").currentTime);
+    assert.ok(Math.abs(time - 17.3) < 0.3, "位置 " + time);
+  });
+
+  await step("広告の再生中は記録しない", async () => {
+    await youtube.evaluate(() => document.querySelector("#movie_player").classList.add("ad-showing"));
+    const result = await call("markSongEnd");
+    assert.equal(result.ok, false);
+    assert.match(result.message, /広告/);
+    await youtube.evaluate(() => document.querySelector("#movie_player").classList.remove("ad-showing"));
+  });
+
+  await step("一覧に出て、ジャンルを直すと保存される", async () => {
+    await manager.reload();
+    await manager.waitForSelector("#rows tr");
+    assert.equal(await manager.locator("#rows tr").count(), 1);
+    assert.match(await manager.locator("#count").textContent(), /1 曲.*記録済み 1/);
+    const genre = manager.locator("#rows tr td:nth-child(4) input");
+    await genre.fill("J-POP");
+    await genre.press("Enter");
+    await genre.blur();
+    await manager.waitForFunction(async () => (await chrome.storage.local.get("catalog")).catalog.items[0].genre === "J-POP", null, { polling: 100 });
+  });
+
+  await step("zip でダウンロードできる", async () => {
+    const [download] = await Promise.all([manager.waitForEvent("download"), manager.click("#zip")]);
+    assert.equal(download.suggestedFilename(), "BrowserCatalog_unity.zip");
+    const file = path.join(userData, "out.zip");
+    await download.saveAs(file);
+    const { readFileSync } = await import("node:fs");
+    assert.equal(readFileSync(file).subarray(0, 2).toString(), "PK");
+  });
+
+  // フォルダ選択のダイアログは自動では押せないので、同じ API を持つブラウザ内の領域(OPFS)で書き込みを確かめる。
+  await step("Assets へ直接書き出し、2 回目は guid を保ち、Unity のカタログは上書きしない", async () => {
+    const outcome = await manager.evaluate(async () => {
+      const { writeCatalog, checkFolder } = await import("./lib/assets-folder.js");
+      const { buildCatalogFiles, localTimestamp } = await import("./lib/unity.js");
+      const { guidFor } = await import("./lib/catalog.js");
+
+      const root = await navigator.storage.getDirectory();
+      const assets = await root.getDirectoryHandle("Assets", { create: true });
+      const folderCheckBefore = await checkFolder(assets);
+      await assets.getDirectoryHandle("SmartMediaPlatform", { create: true });
+      const folderCheckAfter = await checkFolder(assets);
+
+      const catalog = (await chrome.storage.local.get("catalog")).catalog;
+      const make = (existing) => {
+        if (existing) catalog.guids[catalog.name] = existing;
+        return buildCatalogFiles(catalog, guidFor(catalog, catalog.name, () => "aa".repeat(16)), localTimestamp(new Date()));
+      };
+
+      const first = await writeCatalog(assets, catalog, make);
+      const folder = await (await assets.getDirectoryHandle("SmartMediaPlatform_Data")).getDirectoryHandle("Catalogs");
+      const read = async (name) => (await (await folder.getFileHandle(name)).getFile()).text();
+      const names = [];
+      for await (const name of folder.keys()) names.push(name);
+
+      // Unity が .meta の guid を書き換えた想定。2 回目はそれに合わせ、.meta は書き換えない。
+      const unityMeta = (await read("BrowserCatalog.asset.meta")).replace(/^guid: \w+$/m, "guid: " + "bb".repeat(16));
+      const writable = await (await folder.getFileHandle("BrowserCatalog.asset.meta")).createWritable();
+      await writable.write(unityMeta);
+      await writable.close();
+      catalog.guids = {};
+      const second = await writeCatalog(assets, catalog, make);
+
+      const unityMade = await folder.getFileHandle("UnityMade.asset", { create: true });
+      const w2 = await unityMade.createWritable();
+      await w2.write("unity");
+      await w2.close();
+      const conflict = await writeCatalog(assets, { ...catalog, name: "UnityMade" }, make);
+
+      return {
+        folderCheckBefore, folderCheckAfter, first, second, conflict, names: names.sort(),
+        asset: await read("BrowserCatalog.asset"),
+        meta: await read("BrowserCatalog.asset.meta"),
+        guidAfterSecond: catalog.guids.BrowserCatalog,
+        unityMadeAfter: await (await unityMade.getFile()).text(),
+      };
+    });
+
+    assert.match(outcome.folderCheckBefore, /SmartMediaPlatform/);
+    assert.equal(outcome.folderCheckAfter, "");
+    assert.equal(outcome.first.ok, true, outcome.first.message);
+    assert.deepEqual(outcome.names, [
+      "BrowserCatalog.asset", "BrowserCatalog.asset.meta", "BrowserCatalog.browser.json", "BrowserCatalog.builder.json",
+    ]);
+    assert.match(outcome.asset, /Title: "テスト曲 \/ 歌手"/);
+    assert.match(outcome.asset, /Genre: "J-POP"/);
+    assert.equal(outcome.second.ok, true, outcome.second.message);
+    assert.match(outcome.meta, new RegExp("guid: " + "bb".repeat(16)));
+    assert.equal(outcome.guidAfterSecond, "bb".repeat(16));
+    assert.equal(outcome.conflict.ok, false);
+    assert.match(outcome.conflict.message, /上書きしない/);
+    assert.equal(outcome.unityMadeAfter, "unity");
+  });
+
+  await step("ポップアップは動画でないタブでも壊れずに開く", async () => {
+    const popup = await context.newPage();
+    popup.on("pageerror", (error) => errors.push("popup: " + error.message));
+    await popup.goto(base + "popup.html");
+    await popup.waitForSelector("#count:not(:empty)");
+    assert.equal(await popup.locator("#not-video").isVisible(), true);
+  });
+
+  assert.deepEqual(errors, []);
+  console.log(`\n${results.length} 件すべて通りました`);
+} finally {
+  await context.close();
+  rmSync(userData, { recursive: true, force: true });
+}

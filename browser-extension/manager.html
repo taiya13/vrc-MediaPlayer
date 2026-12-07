@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>カタログ作り - 一覧と書き出し</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { padding: 16px; max-width: 1100px; margin: 0 auto; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+    th, td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: middle; }
+    th { color: var(--muted); font-weight: normal; font-size: 12px; }
+    td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    td input[type="text"] { min-width: 120px; }
+    .table-wrap { overflow-x: auto; }
+    ol { margin: 4px 0 8px; padding-left: 20px; }
+  </style>
+</head>
+<body>
+  <h1>カタログ作り</h1>
+
+  <div class="box">
+    <label for="name">カタログの名前(Unity のファイル名になります)</label>
+    <div class="row">
+      <input type="text" id="name" style="max-width: 320px">
+      <span class="muted" id="name-note"></span>
+    </div>
+  </div>
+
+  <div class="box">
+    <h2>Unity へ書き出す</h2>
+    <ol class="muted">
+      <li>「Assets フォルダを選ぶ」で、プレイヤーを入れた Unity プロジェクトの <b>Assets</b> を選ぶ(最初の 1 回だけ)</li>
+      <li>「Unity へ書き出す」を押す → <code>Assets/SmartMediaPlatform_Data/Catalogs/</code> にカタログができる</li>
+      <li>Unity に戻ると読み込まれる。Catalog Builder でこのカタログを選び「ワールドへ反映」</li>
+    </ol>
+    <div class="row">
+      <button id="choose">Assets フォルダを選ぶ</button>
+      <span class="muted" id="folder"></span>
+    </div>
+    <div class="row" style="margin-top: 8px">
+      <button class="primary" id="write">Unity へ書き出す</button>
+      <button id="zip">zip でダウンロード</button>
+      <span class="muted">zip のときは、中の SmartMediaPlatform_Data フォルダを Assets へドラッグします。</span>
+    </div>
+    <p class="muted" style="margin: 8px 0 0">
+      曲名やジャンルの手直しはこちらで行ってください。Unity の Catalog Builder で直しても、
+      次にここから書き出すと上書きされます。
+    </p>
+    <p class="message" id="export-message"></p>
+  </div>
+
+  <div class="box">
+    <div class="row" style="justify-content: space-between">
+      <h2 id="count"></h2>
+      <div class="row">
+        <button id="backup">予備を保存</button>
+        <button id="restore">予備から戻す</button>
+        <input type="file" id="restore-file" accept=".json,application/json" hidden>
+      </div>
+    </div>
+    <p class="muted" id="empty">まだ曲がありません。YouTube の動画ページでツールバーのアイコンを押すか、<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd> で入れます。</p>
+    <div class="table-wrap">
+      <table id="table" hidden>
+        <thead>
+          <tr><th>#</th><th>曲名</th><th>アーティスト</th><th>ジャンル</th><th>長さ</th><th>曲の終わり</th><th></th></tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <datalist id="artists"></datalist>
+    <datalist id="genres"></datalist>
+  </div>
+
+  <script type="module" src="manager.js"></script>
+</body>
+</html>

@@ -47,6 +47,15 @@ python3 tools/typecheck/behaviour_sim/run.py  # U#の実物を組み合わせて
 
 **新しいファイルを足したら `.meta` が要る**(`genmeta.py` が自動で作る)。
 
+**ブラウザ拡張機能(`browser-extension/`)は `MediaCatalogAsset.Entry` と `CatalogSidecar` と同じ形のファイルを書き出す。**
+これらのフィールドや `MediaCatalogAsset.cs.meta` の guid を変えたら、拡張機能の検査も実行する
+(フィールド名のずれは `check_unity_files.py` が見つける):
+
+```bash
+cd browser-extension && npm test                                                  # ロジック+Unity の形との突き合わせ
+PLAYWRIGHT_MODULE=$(npm root -g)/playwright node tests/browser.e2e.mjs            # 本物の Chromium で通し
+```
+
 ## UdonSharp の制約(踏み抜きやすい)
 
 - `List` / `Dictionary` / generics / 例外 / `interface` や `struct` や `enum` の宣言 / `delegate` は使えない。
