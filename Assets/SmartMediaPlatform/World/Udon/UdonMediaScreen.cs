@@ -46,6 +46,14 @@ namespace SmartMediaPlatform.World.Udon
         [Tooltip("2 つめの動画プレイヤーの音の出口。Speaker とは別の GameObject に置く")]
         public AudioSource SpeakerB;
 
+        [Header("部屋に置く追加スピーカー(2026-12-07。空でも動く)")]
+        [Tooltip("1 つめの動画プレイヤーの音を鳴らす、追加の出口。"
+                 + "Tools > Smart Media Platform > スピーカーを足す で置くと、自動でここに入る")]
+        public AudioSource[] ExtraSpeakers;
+
+        [Tooltip("2 つめの動画プレイヤーの音を鳴らす、追加の出口(曲を重ねるとき用)。ExtraSpeakers と同じ数・同じ並び")]
+        public AudioSource[] ExtraSpeakersB;
+
         [Header("画面に重ねて出す文字(2026-10-07。空でも動く)")]
         [Tooltip("「読み込み中…」「再生できませんでした」を出す入れ物。何も無いときは隠す")]
         public GameObject MessageRoot;
@@ -103,8 +111,32 @@ namespace SmartMediaPlatform.World.Udon
         {
             float master = Mathf.Clamp01(Volume);
 
-            if (Speaker != null) Speaker.volume = master * Shape(_fadeLevel);
-            if (SpeakerB != null) SpeakerB.volume = master * Shape(_fadeLevelB);
+            float a = master * Shape(_fadeLevel);
+            float b = master * Shape(_fadeLevelB);
+
+            if (Speaker != null) Speaker.volume = a;
+            if (SpeakerB != null) SpeakerB.volume = b;
+
+            // 部屋に置いた追加スピーカーにも、同じ音量・同じフェードを送る(2026-12-07)。
+            // ここで一緒に書かないと、音量ボタンもフェードも効かない出口になる。
+            WriteVolume(ExtraSpeakers, a);
+            WriteVolume(ExtraSpeakersB, b);
+        }
+
+        private void WriteVolume(AudioSource[] speakers, float volume)
+        {
+            if (speakers == null) return;
+
+            for (int i = 0; i < speakers.Length; i++)
+            {
+                if (speakers[i] != null) speakers[i].volume = volume;
+            }
+        }
+
+        /// <summary>部屋に置いた追加スピーカーの数(診断用)。</summary>
+        public int ExtraSpeakerCount
+        {
+            get { return ExtraSpeakers == null ? 0 : ExtraSpeakers.Length; }
         }
 
         /// <summary>

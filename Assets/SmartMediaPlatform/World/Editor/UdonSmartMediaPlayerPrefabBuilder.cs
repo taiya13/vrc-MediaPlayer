@@ -180,6 +180,11 @@ namespace SmartMediaPlatform.World.EditorTools
 
             var player = SavePrefab(root, PlayerPrefabPath);
 
+            // ── 部屋に置いた追加スピーカーをつなぎ直す(2026-12-07)。
+            //    作り直すと動画プレイヤーが新しくなり、スピーカーからの参照が切れるため。
+            string speakers = SmartMediaSpeakerTool.RewireIfAny();
+            if (speakers.Length > 0) log.AppendLine("  追加スピーカー: " + speakers.Replace("\n", " "));
+
             // ── シーンに EventSystem が無いと uGUI が一切動かない。
             //    つまみもスクロールも音量も、押す以外は全部これ頼みです。
             if (UdonWorldUiKit.EnsureEventSystem())

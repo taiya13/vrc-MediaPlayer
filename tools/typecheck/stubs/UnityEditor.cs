@@ -89,7 +89,9 @@ namespace UnityEditor
         public static GameObject SaveAsPrefabAssetAndConnect(GameObject root, string path, InteractionMode mode) { return null; }
         public static GameObject InstantiatePrefab(UnityEngine.Object asset) { return null; }
         public static bool IsPartOfPrefabAsset(UnityEngine.Object o) { return false; }
+        public static void RecordPrefabInstancePropertyModifications(UnityEngine.Object o) { }
     }
+    public class SceneView { public static SceneView lastActiveSceneView; public Vector3 pivot { get; set; } }
     public enum InteractionMode { AutomatedAction, UserAction }
 
     [AttributeUsage(AttributeTargets.Method)]

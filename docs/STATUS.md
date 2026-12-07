@@ -266,6 +266,17 @@ PCなら大抵の言語がそのまま出るはずだが、**Questでの表示�
   (前後の空白・大文字小文字を無視)。同期は `UdonSyncCoordinator._artistScope`。
 - 案 B(その人の曲を全部再生予定に入れる)は未着手。
 
+### 部屋に置く追加スピーカー(案 B、2026-12-07、実機未確認)
+
+ユーザーの家ワールド用。画面以外の場所でも鳴らし、部屋ごとに近づくと大きく・離れると小さく。
+- `Tools > Smart Media Platform > スピーカーを足す`:シーンビューの中心に `SmartMediaSpeaker`(子に A / B の AudioSource、
+  3D・Min 3 m・Max 15 m)を置いて自動でつなぐ。`スピーカーをつなぎ直す` は複製・削除のあとに使う。
+  Prefab を作り直したときも自動でつなぎ直す(`SmartMediaSpeakerTool.RewireIfAny`)。
+- つなぐ所:AVPro は A / B に `VRCAVProVideoSpeaker` を付けて Player / PlayerB を指す。Unity 版は Target Audio Sources に足す。
+  画面(`UdonMediaScreen.ExtraSpeakers` / `ExtraSpeakersB`)に登録し、`ApplyVolume` が音量・フェードを全部に書く。
+- 「SmartMediaSpeaker」で始まる名前の子の A / B を探す(Ctrl+D の複製も対象)。重ねない構成なら B は止める。
+- **未確認**:Unity Video 版で 1 つのプレイヤーから複数の出口に鳴らせるか(AVPro は Speaker を複数付けられる)。
+
 ### 完了済み(参考)
 
 - #1 重ねない方式のフェード

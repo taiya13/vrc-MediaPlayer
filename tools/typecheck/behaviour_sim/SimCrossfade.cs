@@ -490,9 +490,19 @@ public static class SimCrossfade
 
     static object Field(object target, string name)
     {
+        return Field(target, name, false);
+    }
+
+    static object Field(object target, string name, bool nonPublic)
+    {
         if (target == null) return null;
-        FieldInfo f = target.GetType().GetField(name, BindingFlags.Public | BindingFlags.Instance);
-        return f != null ? f.GetValue(target) : null;
+        var flags = BindingFlags.Public | BindingFlags.Instance | (nonPublic ? BindingFlags.NonPublic : 0);
+        for (Type t = target.GetType(); t != null; t = t.BaseType)
+        {
+            FieldInfo f = t.GetField(name, flags);
+            if (f != null) return f.GetValue(target);
+        }
+        return null;
     }
 
     static GameObject BuildPrefab(SmartMediaPlatform.Video.VRChat.VideoPlayerPreference preference, out string log)
@@ -1166,6 +1176,97 @@ public static class SimCrossfade
 
             Networking.SimLocal = null;
             Networking.SimOwner = null;
+        });
+
+        Sim.Scenario("[追加スピーカー] 部屋に置いたスピーカーにも、同じ音量とフェードが届く", () =>
+        {
+            var w = Build(6, 60f, true, true, UdonMediaScreen.CurveSmooth);
+            var roomA = new[] { Make<AudioSource>("Room1A"), Make<AudioSource>("Room2A") };
+            var roomB = new[] { Make<AudioSource>("Room1B"), Make<AudioSource>("Room2B") };
+            w.Screen.ExtraSpeakers = roomA;
+            w.Screen.ExtraSpeakersB = roomB;
+
+            Start(w, 1);
+            Check(RunUntil(w, () => FrontAudible(w), 10f), "鳴り始める");
+
+            w.Screen.SetVolume(0.4f);
+            Equal(w.Screen.Speaker.volume, roomA[0].volume, "音量を変えると部屋のスピーカーも同じになる");
+            Equal(w.Screen.Speaker.volume, roomA[1].volume, "2 つめの部屋も同じ");
+
+            bool same = true;
+            bool sawFade = false;
+            for (int i = 0; i < 80 / Dt && w.Session.CurrentIndex != 1; i++)
+            {
+                Step(w);
+                if (Mathf.Abs(roomA[0].volume - w.Screen.Speaker.volume) > 0.0001f) same = false;
+                if (Mathf.Abs(roomB[1].volume - w.Screen.SpeakerB.volume) > 0.0001f) same = false;
+                if (w.Screen.Speaker.volume > 0.01f && w.Screen.Speaker.volume < 0.35f) sawFade = true;
+            }
+
+            Equal(1, w.Session.CurrentIndex, "次の曲へ重なって進む");
+            Check(sawFade, "途中で音量が下がっていく(フェードしている)");
+            Check(same, "フェードの間ずっと、部屋のスピーカーは画面のスピーカーと同じ音量");
+        });
+
+        Sim.Scenario("[追加スピーカー] メニューのつなぎ方:AVPro / Unity どちらでもつながり、重ねない構成では B を止める", () =>
+        {
+            foreach (var preference in new[] {
+                         SmartMediaPlatform.Video.VRChat.VideoPlayerPreference.AVPro,
+                         SmartMediaPlatform.Video.VRChat.VideoPlayerPreference.Unity })
+            {
+                string log;
+                GameObject root = BuildPrefab(preference, out log);
+                var core = root.GetComponent<UdonSmartMediaPlayer>();
+                Check(core != null, preference + ": 組み立てられる");
+
+                var sets = new List<GameObject>();
+                for (int n = 0; n < 2; n++)
+                {
+                    var set = new GameObject(SmartMediaPlatform.World.EditorTools.SmartMediaSpeakerTool.SetName);
+                    SmartMediaPlatform.World.EditorTools.SmartMediaSpeakerTool.CreateOutput(set, "A");
+                    SmartMediaPlatform.World.EditorTools.SmartMediaSpeakerTool.CreateOutput(set, "B");
+                    sets.Add(set);
+                }
+
+                string result = SmartMediaPlatform.World.EditorTools.SmartMediaSpeakerTool.Rewire(core, sets, 1);
+                Check(result.StartsWith("スピーカー 2 組"), preference + ": 2 組つながる: " + result);
+                Equal(2, core.Screen.ExtraSpeakers.Length, preference + ": 画面に A が 2 つ登録される");
+                Equal(2, core.Screen.ExtraSpeakersB.Length, preference + ": 画面に B が 2 つ登録される");
+
+                AudioSource a0 = sets[0].transform.Find("A").GetComponent<AudioSource>();
+                AudioSource b0 = sets[0].transform.Find("B").GetComponent<AudioSource>();
+
+                if (preference == SmartMediaPlatform.Video.VRChat.VideoPlayerPreference.AVPro)
+                {
+                    var speakerA = a0.GetComponent<VRC.SDK3.Video.Components.AVPro.VRCAVProVideoSpeaker>();
+                    var speakerB = b0.GetComponent<VRC.SDK3.Video.Components.AVPro.VRCAVProVideoSpeaker>();
+                    Check(speakerA != null && (object)speakerA.VideoPlayer == core.Backend.Player, "AVPro: A は 1 つめのプレイヤーの音を出す");
+                    Check(speakerB != null && (object)speakerB.VideoPlayer == core.BackendB.Player, "AVPro: B は 2 つめのプレイヤーの音を出す");
+                }
+                else
+                {
+                    var list = (AudioSource[])Field(core.Backend.Player, "targetAudioSources", true);
+                    Check(list != null && Array.IndexOf(list, a0) >= 0, "Unity: 1 つめのプレイヤーの出口一覧に A が入る");
+                    Check(list != null && Array.IndexOf(list, core.Screen.Speaker) >= 0, "Unity: 画面のスピーカーも残っている");
+                }
+
+                // もう一度つないでも増えない(何度押しても同じ)。
+                SmartMediaPlatform.World.EditorTools.SmartMediaSpeakerTool.Rewire(core, sets, 1);
+                Equal(2, core.Screen.ExtraSpeakers.Length, preference + ": つなぎ直しても 2 つのまま");
+                if (preference == SmartMediaPlatform.Video.VRChat.VideoPlayerPreference.Unity)
+                {
+                    var list = (AudioSource[])Field(core.Backend.Player, "targetAudioSources", true);
+                    int count = 0;
+                    for (int i = 0; i < list.Length; i++) if (list[i] == a0) count++;
+                    Equal(1, count, "Unity: 出口一覧に同じスピーカーが二重に入らない");
+                }
+
+                // 重ねない構成(2 つめのプレイヤーが無い)なら、B は止める。
+                core.BackendB = null;
+                SmartMediaPlatform.World.EditorTools.SmartMediaSpeakerTool.Rewire(core, sets, 1);
+                Check(!b0.enabled, preference + ": 重ねない構成では B を止める");
+                Equal(0, core.Screen.ExtraSpeakersB.Length, preference + ": B は登録しない");
+            }
         });
     }
 

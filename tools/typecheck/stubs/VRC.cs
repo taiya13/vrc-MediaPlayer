@@ -114,6 +114,7 @@ namespace VRC.SDK3.Video.Components
 {
     public class VRCUnityVideoPlayer : VRC.SDK3.Video.Components.Base.BaseVRCVideoPlayer
     {
+        [UnityEngine.SerializeField] private UnityEngine.AudioSource[] targetAudioSources = new UnityEngine.AudioSource[0];
         public override bool IsPlaying { get { return false; } }
         public override bool IsReady { get { return false; } }
         public override bool Loop { get; set; }

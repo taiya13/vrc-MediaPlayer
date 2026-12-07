@@ -347,6 +347,94 @@ namespace SmartMediaPlatform.Video.EditorTools
             }
         }
 
+        // ───────── 部屋に置く追加スピーカー(2026-12-07)─────────
+
+        /// <summary>
+        /// <b>追加のスピーカーに、この動画プレイヤーの音を流す。</b>何度呼んでも同じ結果になります。
+        /// <list type="bullet">
+        /// <item>AVPro …… スピーカーの側に <c>VRCAVProVideoSpeaker</c> を付けて、プレイヤーを指す</item>
+        /// <item>Unity 版 …… プレイヤーの Target Audio Sources に足す(まだ入っていなければ)</item>
+        /// </list>
+        /// </summary>
+        /// <returns>つなげたら true。</returns>
+        public static bool WireExtraSpeaker(BaseVRCVideoPlayer player, AudioSource speaker)
+        {
+            if (player == null || speaker == null) return false;
+
+            // AVPro かどうかは、親の型までたどって名前で見る(SDK を直接参照しないため)。
+            bool avpro = false;
+            for (Type type = player.GetType(); type != null && !avpro; type = type.BaseType)
+            {
+                avpro = type.Name.IndexOf("AVPro", StringComparison.OrdinalIgnoreCase) >= 0;
+            }
+
+            if (avpro)
+            {
+                var speakerType = FindTypeByName(AVProSpeakerTypeName);
+                if (speakerType == null) return false;
+
+                Component component = speaker.GetComponent(speakerType);
+                if (component == null) component = speaker.gameObject.AddComponent(speakerType);
+
+                return TrySetVideoPlayer(component, player);
+            }
+
+            // ── Unity 版:プレイヤーが持っている出口の一覧に足す。
+            AudioSource[] current = GetMember(player, "targetAudioSources", "TargetAudioSources") as AudioSource[];
+            if (current == null) current = new AudioSource[0];
+
+            if (Array.IndexOf(current, speaker) >= 0) return true;
+
+            var grown = new AudioSource[current.Length + 1];
+            Array.Copy(current, grown, current.Length);
+            grown[current.Length] = speaker;
+
+            return TrySetMember(player, grown, "targetAudioSources", "TargetAudioSources");
+        }
+
+        /// <summary>
+        /// Unity 版のプレイヤーから、もう無い出口(消したスピーカー)を外す。
+        /// AVPro はスピーカーの側が指しているので、外すものはありません。
+        /// </summary>
+        public static void RemoveMissingSpeakers(BaseVRCVideoPlayer player)
+        {
+            if (player == null) return;
+
+            AudioSource[] current = GetMember(player, "targetAudioSources", "TargetAudioSources") as AudioSource[];
+            if (current == null) return;
+
+            int alive = 0;
+            for (int i = 0; i < current.Length; i++) if (current[i] != null) alive++;
+            if (alive == current.Length) return;
+
+            var kept = new AudioSource[alive];
+            int at = 0;
+            for (int i = 0; i < current.Length; i++) if (current[i] != null) kept[at++] = current[i];
+
+            TrySetMember(player, kept, "targetAudioSources", "TargetAudioSources");
+        }
+
+        private static object GetMember(object target, params string[] names)
+        {
+            if (target == null) return null;
+
+            const BindingFlags flags =
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+
+            for (var type = target.GetType(); type != null; type = type.BaseType)
+            {
+                foreach (string name in names)
+                {
+                    var field = type.GetField(name, flags);
+                    if (field != null) return field.GetValue(target);
+
+                    var property = type.GetProperty(name, flags);
+                    if (property != null && property.CanRead) return property.GetValue(target, null);
+                }
+            }
+            return null;
+        }
+
         // ───────── 反射の道具 ─────────
 
         /// <summary>
