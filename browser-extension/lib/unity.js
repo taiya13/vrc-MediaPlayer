@@ -4,8 +4,8 @@
 import { FORMAT, FORMAT_VERSION } from "./catalog.js";
 import { watchUrl } from "./youtube.js";
 
-// Assets/SmartMediaPlatform/Catalog/Assets/MediaCatalogAsset.cs.meta の guid。
-// スクリプトの .meta が作り直されない限り変わらない。
+// リポジトリの Assets/SmartMediaPlatform/Catalog/Assets/MediaCatalogAsset.cs.meta の guid。
+// Assets へ直接書くときはプロジェクトの .meta から読んだ値を使い、これは zip で出すときだけ使う。
 export const MEDIA_CATALOG_SCRIPT_GUID = "8aee977d67e2326766e0f567025a3072";
 
 // CatalogDraftIO.DefaultFolder と同じ。更新(フォルダ入れ替え)で消えない側。
@@ -25,19 +25,19 @@ export function catalogFileNames(name) {
 }
 
 // 書き出す 4 つのファイル。path は Assets フォルダからの相対。
-export function buildCatalogFiles(catalog, guid, generatedAt) {
+export function buildCatalogFiles(catalog, guid, generatedAt, scriptGuid = MEDIA_CATALOG_SCRIPT_GUID) {
   const names = catalogFileNames(catalog.name);
   const at = (file) => CATALOG_FOLDER + "/" + file;
 
   return [
-    { path: at(names.asset), content: buildAssetYaml(catalog, generatedAt) },
+    { path: at(names.asset), content: buildAssetYaml(catalog, generatedAt, scriptGuid) },
     { path: at(names.meta), content: buildAssetMeta(guid) },
     { path: at(names.sidecar), content: buildSidecarJson(catalog) },
     { path: at(names.backup), content: buildBackupJson(catalog) },
   ];
 }
 
-export function buildAssetYaml(catalog, generatedAt) {
+export function buildAssetYaml(catalog, generatedAt, scriptGuid = MEDIA_CATALOG_SCRIPT_GUID) {
   const lines = [
     "%YAML 1.1",
     "%TAG !u! tag:unity3d.com,2011:",
@@ -50,7 +50,7 @@ export function buildAssetYaml(catalog, generatedAt) {
     "  m_GameObject: {fileID: 0}",
     "  m_Enabled: 1",
     "  m_EditorHideFlags: 0",
-    "  m_Script: {fileID: 11500000, guid: " + MEDIA_CATALOG_SCRIPT_GUID + ", type: 3}",
+    "  m_Script: {fileID: 11500000, guid: " + scriptGuid + ", type: 3}",
     // Unity はファイル名と m_Name が食い違うと警告を出すので、そろえる。
     "  m_Name: " + yamlString(catalog.name),
     "  m_EditorClassIdentifier: ",

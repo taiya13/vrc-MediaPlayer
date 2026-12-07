@@ -96,10 +96,10 @@ function download(fileName, content, type) {
 }
 
 // guid は名前ごとに 1 度だけ作る。Unity 側に .asset.meta が既にあれば、その guid に合わせる。
-function filesFor(catalog, existingGuid) {
+function filesFor(catalog, existingGuid, scriptGuid) {
   if (existingGuid) catalog.guids[catalog.name] = existingGuid;
   const guid = guidFor(catalog, catalog.name, randomGuid);
-  return buildCatalogFiles(catalog, guid, localTimestamp(new Date()));
+  return buildCatalogFiles(catalog, guid, localTimestamp(new Date()), scriptGuid);
 }
 
 function showFolder() {
@@ -140,7 +140,7 @@ async function start() {
       if (problem && !confirm(problem + "\n\nそれでも書き出しますか?")) return;
 
       const catalog = await loadCatalog();
-      const result = await writeCatalog(folder, catalog, (existingGuid) => filesFor(catalog, existingGuid));
+      const result = await writeCatalog(folder, catalog, (existingGuid, scriptGuid) => filesFor(catalog, existingGuid, scriptGuid));
       if (result.ok) await saveCatalog(catalog);
       say(result.message, result.ok);
     } catch (error) {

@@ -172,6 +172,11 @@ PCなら大抵の言語がそのまま出るはずだが、**Questでの表示�
   - **ブラウザから書き出すと、Unity の Catalog Builder で直した内容(タグ・ジャンルなど)は上書きされる。**
     手直しはブラウザ側で行う前提。Unity 側の自動タグ・自動ジャンルを使うなら、書き出し後に Catalog Builder で掛け直す必要がある。
   - ダウンロードする zip の名前は英数字だけ(Chromium によっては日本語の名前が「download」に置き換えられたため)。
+  - 2026-12-07 実機報告:書き出したカタログが Catalog Builder で選べず、Inspector に「Missing (Mono Script)」。
+    原因候補:`.asset` の `m_Script` の guid をリポジトリの `MediaCatalogAsset.cs.meta` から決め打ちしていたが、
+    ユーザーのプロジェクトでは guid が違う可能性。**直接書き出すときはプロジェクトの `.meta` から guid を読むよう変更**
+    (違っていたら書き出し後のメッセージに出る)。zip はプロジェクトを見られないので決め打ちのまま。
+    これで直らなければ、guid ではなく YAML の中身を Unity が読めていない側を疑う(実機の Console を見る)。
 
   パートB(再生側、**安定確認 #5〜#9 のあと**):`MediaCatalogAsset.Entry` に曲の終わりを足す → Udon のカタログ配列 →
   `UdonVideoBackend` の「実効の長さ」を曲の終わりに差し替える。`TrackFadeModel` / `EndWatchModel` / `CrossfadeModel` は

@@ -158,7 +158,7 @@ try {
   });
 
   // フォルダ選択のダイアログは自動では押せないので、同じ API を持つブラウザ内の領域(OPFS)で書き込みを確かめる。
-  await step("Assets へ直接書き出し、2 回目は guid を保ち、Unity のカタログは上書きしない", async () => {
+  await step("Assets へ直接書き出し、スクリプトの guid はプロジェクトから読み、2 回目は guid を保ち、Unity のカタログは上書きしない", async () => {
     const outcome = await manager.evaluate(async () => {
       const { writeCatalog, checkFolder } = await import("./lib/assets-folder.js");
       const { buildCatalogFiles, localTimestamp } = await import("./lib/unity.js");
@@ -171,10 +171,22 @@ try {
       const folderCheckAfter = await checkFolder(assets);
 
       const catalog = (await chrome.storage.local.get("catalog")).catalog;
-      const make = (existing) => {
+      const make = (existing, scriptGuid) => {
         if (existing) catalog.guids[catalog.name] = existing;
-        return buildCatalogFiles(catalog, guidFor(catalog, catalog.name, () => "aa".repeat(16)), localTimestamp(new Date()));
+        return buildCatalogFiles(catalog, guidFor(catalog, catalog.name, () => "aa".repeat(16)), localTimestamp(new Date()), scriptGuid);
       };
+
+      // スクリプトの .meta が無いプロジェクトには書かない。
+      const noScript = await writeCatalog(assets, catalog, make);
+
+      // スクリプトは別の場所に動かしてあり、guid もリポジトリと違う(Windows の改行)想定。
+      let scriptFolder = assets;
+      for (const part of ["Plugins", "SMP", "Catalog", "Assets"]) {
+        scriptFolder = await scriptFolder.getDirectoryHandle(part, { create: true });
+      }
+      const scriptMeta = await (await scriptFolder.getFileHandle("MediaCatalogAsset.cs.meta", { create: true })).createWritable();
+      await scriptMeta.write("fileFormatVersion: 2\r\nguid: " + "CC".repeat(16) + "\r\nMonoImporter:\r\n");
+      await scriptMeta.close();
 
       const first = await writeCatalog(assets, catalog, make);
       const folder = await (await assets.getDirectoryHandle("SmartMediaPlatform_Data")).getDirectoryHandle("Catalogs");
@@ -197,7 +209,7 @@ try {
       const conflict = await writeCatalog(assets, { ...catalog, name: "UnityMade" }, make);
 
       return {
-        folderCheckBefore, folderCheckAfter, first, second, conflict, names: names.sort(),
+        folderCheckBefore, folderCheckAfter, noScript, first, second, conflict, names: names.sort(),
         asset: await read("BrowserCatalog.asset"),
         meta: await read("BrowserCatalog.asset.meta"),
         guidAfterSecond: catalog.guids.BrowserCatalog,
@@ -207,7 +219,11 @@ try {
 
     assert.match(outcome.folderCheckBefore, /SmartMediaPlatform/);
     assert.equal(outcome.folderCheckAfter, "");
+    assert.equal(outcome.noScript.ok, false);
+    assert.match(outcome.noScript.message, /MediaCatalogAsset\.cs\.meta/);
     assert.equal(outcome.first.ok, true, outcome.first.message);
+    assert.match(outcome.first.message, /リポジトリと違いました/);
+    assert.match(outcome.asset, new RegExp("m_Script: \\{fileID: 11500000, guid: " + "cc".repeat(16) + ", type: 3\\}"));
     assert.deepEqual(outcome.names, [
       "BrowserCatalog.asset", "BrowserCatalog.asset.meta", "BrowserCatalog.browser.json", "BrowserCatalog.builder.json",
     ]);
