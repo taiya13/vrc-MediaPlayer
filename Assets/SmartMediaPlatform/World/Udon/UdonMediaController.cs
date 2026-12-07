@@ -251,6 +251,29 @@ namespace SmartMediaPlatform.World.Udon
             return ok;
         }
 
+        /// <summary>
+        /// <b>このアーティストだけ流す。</b>2026-12-07。
+        /// いま鳴っているのがそのアーティストでなければ、そのアーティストの曲をすぐ流します。
+        /// </summary>
+        public bool PlayArtistOnly(string artist)
+        {
+            if (!Begin()) return false;
+
+            bool ok = Session != null && Session.PlayArtistOnly(artist);
+            Done(ok);
+            return ok;
+        }
+
+        /// <summary>「このアーティストだけ流す」をやめる。いま鳴っている曲はそのまま。</summary>
+        public bool ClearArtistScope()
+        {
+            if (!Begin()) return false;
+
+            if (Session != null) Session.SetArtistScope("");
+            Done(Session != null);
+            return Session != null;
+        }
+
         /// <summary>再生予定に積んだ URL の <paramref name="position"/> 番目を、いま流す。</summary>
         public bool PlayQueuedUrl(int position)
         {

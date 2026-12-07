@@ -1085,6 +1085,88 @@ public static class SimCrossfade
             Check(!w.Screen.MessageRoot.activeSelf, "鳴り始めたら画面の文字は消える");
             Equal("", view.StateText.text, "帯の状態欄も空になる");
         });
+
+        Sim.Scenario("[アーティストだけ] 限定すると、曲が終わるたびにそのアーティストの曲だけが流れる", () =>
+        {
+            var w = Build(9, 60f, true, true);
+            Start(w);
+            Check(RunUntil(w, () => FrontAudible(w), 10f), "曲 0(歌手0)が鳴り始める");
+
+            Check(w.Controller.PlayArtistOnly("歌手1"), "「歌手1 だけ流す」を押せる");
+            Equal("歌手1", w.Session.ArtistScope, "限定しているのは 歌手1");
+            Equal("歌手1", w.Store.GetArtist(w.Session.CurrentIndex), "すぐ 歌手1 の曲に変わる");
+
+            int changes = 0;
+            int last = w.Session.CurrentIndex;
+            bool allScoped = true;
+            for (int round = 0; round < 4; round++)
+            {
+                if (!RunUntil(w, () => w.Session.CurrentIndex != last, 80f)) break;
+                last = w.Session.CurrentIndex;
+                changes++;
+                if (w.Store.GetArtist(last) != "歌手1") allScoped = false;
+            }
+            Equal(4, changes, "4 回、次の曲へ進む");
+            Check(allScoped, "進んだ先はどれも 歌手1 の曲");
+            Check(w.Overlap >= 4f, "限定中も曲は重なってつながる");
+        });
+
+        Sim.Scenario("[アーティストだけ] 人が再生予定に入れた曲は先に流れ、そのあと限定に戻る / 解除できる", () =>
+        {
+            var w = Build(9, 60f, true, true);
+            Start(w);
+            Check(RunUntil(w, () => FrontAudible(w), 10f), "鳴り始める");
+            w.Controller.PlayArtistOnly("歌手2");
+
+            w.Session.Enqueue(0);   // 歌手0 の曲
+            Check(RunUntil(w, () => w.Session.CurrentIndex == 0, 80f), "再生予定の曲(歌手0)が先に流れる");
+            Check(RunUntil(w, () => w.Session.CurrentIndex != 0, 80f), "その次へ進む");
+            Equal("歌手2", w.Store.GetArtist(w.Session.CurrentIndex), "そのあとは 歌手2 に戻る");
+
+            Check(w.Controller.ClearArtistScope(), "解除を押せる");
+            Equal("", w.Session.ArtistScope, "限定が外れる");
+            Check(!w.Session.IsArtistScoped, "限定していない状態");
+        });
+
+        Sim.Scenario("[アーティストだけ] 1 曲しか無いアーティストでも止まらず、その曲を流し続ける", () =>
+        {
+            var w = Build(4, 60f, true, true);    // 歌手1 は曲 1 だけ
+            Start(w);
+            Check(RunUntil(w, () => FrontAudible(w), 10f), "鳴り始める");
+
+            Check(w.Controller.PlayArtistOnly("歌手1"), "押せる");
+            Equal(1, w.Session.CurrentIndex, "曲 1 が流れる");
+
+            int loads = w.PA.Loads + w.PB.Loads;
+            Check(RunUntil(w, () => w.PA.Loads + w.PB.Loads > loads && FrontAudible(w), 90f), "終わったら読み直して鳴る");
+            Equal(1, w.Session.CurrentIndex, "また曲 1");
+            Check(w.Session.IsPlaying, "止まっていない");
+        });
+
+        Sim.Scenario("[アーティストだけ] 限定はほかの人の手元にも届く", () =>
+        {
+            var owner = new VRCPlayerApi { playerId = 1, displayName = "持ち主", isLocal = true, isMaster = true };
+            var guest = new VRCPlayerApi { playerId = 2, displayName = "ゲスト", isLocal = true, isMaster = false };
+
+            var a = Build(9, 60f, true, true);
+            var b = Build(9, 60f, true, true);
+            UdonSyncCoordinator syncA = AttachSync(a);
+            UdonSyncCoordinator syncB = AttachSync(b);
+            Networking.SimOwner = owner;
+
+            AsPlayer(owner, () => { syncA.EnsureInitialized(); a.Controller.PlayCatalogIndex(0); a.Controller.PlayArtistOnly("歌手1"); });
+            AsPlayer(guest, () => { syncB.EnsureInitialized(); Deliver(syncA, syncB); });
+
+            Equal("歌手1", b.Session.ArtistScope, "ゲストの手元でも 歌手1 に限定されている");
+            Equal(a.Session.CurrentIndex, b.Session.CurrentIndex, "同じ曲を流している");
+
+            AsPlayer(owner, () => a.Controller.ClearArtistScope());
+            AsPlayer(guest, () => Deliver(syncA, syncB));
+            Equal("", b.Session.ArtistScope, "解除もゲストに届く");
+
+            Networking.SimLocal = null;
+            Networking.SimOwner = null;
+        });
     }
 
     public static void Run()

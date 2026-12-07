@@ -88,6 +88,13 @@ namespace SmartMediaPlatform.World.Udon.UI
         [Tooltip("その「すべて」に出す文字")]
         public string AllArtistsLabel = "すべて";
 
+        [Header("このアーティストだけ流す(2026-12-07。曲の一覧だけ)")]
+        [Tooltip("「〇〇だけ流す」ボタン。アーティストを選んでいるか、限定中のときだけ出す。空でも動く")]
+        public GameObject ArtistScopeButton;
+
+        [Tooltip("そのボタンの文字")]
+        public Text ArtistScopeLabel;
+
         [Header("好み(Phase7-8)")]
         [Tooltip("お気に入り・履歴の持ち主。空だと ♥ と履歴タブが動かない")]
         public SmartMediaPlatform.World.Udon.UdonUserProfile Profile;
@@ -632,6 +639,65 @@ namespace SmartMediaPlatform.World.Udon.UI
                 _viewSize[_viewLength] = matched;
                 _viewLength++;
             }
+        }
+
+        // ───────── このアーティストだけ流す(2026-12-07)─────────
+
+        /// <summary>
+        /// <b>「〇〇だけ流す」ボタンが押された。</b>
+        /// 限定中なら解除、そうでなければレールで選んでいるアーティストに限定して流し始めます。
+        /// 判断は Session がします。ここは窓口へ頼むだけです。
+        /// </summary>
+        public void ToggleArtistScope()
+        {
+            if (Controller == null || Session == null) return;
+
+            if (Session.IsArtistScoped)
+            {
+                string was = Session.ArtistScope;
+                ReportScope(Controller.ClearArtistScope(),
+                            "「" + was + "」だけ流すのをやめました。次からはおすすめで流れます。", "");
+                return;
+            }
+
+            string artist = ArtistFilter == null ? "" : ArtistFilter;
+            if (artist.Length == 0) return;
+
+            ReportScope(Controller.PlayArtistOnly(artist),
+                        "「" + artist + "」の曲だけを流します。",
+                        "「" + artist + "」の曲が見つかりませんでした。");
+        }
+
+        private void ReportScope(bool ok, string done, string failed)
+        {
+            if (Panel == null) return;
+
+            // 権限が無くて弾かれたときは、いつもの理由を出す。
+            if (!ok && Controller != null && Controller.LastDenied)
+            {
+                Report(false, "", "");
+                return;
+            }
+
+            if (ok) Panel.SetStatus(done);
+            else if (failed.Length > 0) Panel.SetStatus(failed);
+        }
+
+        private void RefreshArtistScopeButton()
+        {
+            if (ArtistScopeButton == null) return;
+
+            bool scoped = Session != null && Session.IsArtistScoped;
+            bool picked = ArtistFilter != null && ArtistFilter.Length > 0 && ArtistFilter != "(不明)";
+
+            SetActive(ArtistScopeButton, scoped || picked);
+            if (ArtistScopeLabel == null) return;
+
+            string label = scoped
+                ? "「" + Session.ArtistScope + "」だけ流すのをやめる"
+                : "▶ " + ArtistFilter + " だけ流す";
+
+            if (ArtistScopeLabel.text != label) ArtistScopeLabel.text = label;
         }
 
         /// <summary>選んでいるアーティストの曲か(選んでいなければ全部通す)。</summary>
@@ -1812,6 +1878,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             RefreshStickyChannel();
             RefreshSaveLabel();
+            RefreshArtistScopeButton();
 
             // 並べ替えのボタンに、いまの並びを書く(お気に入りタブだけ)。
             if (SortLabel != null && Profile != null)

@@ -125,6 +125,9 @@ namespace SmartMediaPlatform.World.Udon
         // -1 はまだ配られていない(そのときは各自の Inspector の値のまま)。
         [UdonSynced] private int _accessPolicy = -1;
 
+        // 「このアーティストだけ流す」のアーティスト(2026-12-07)。空なら限定していない。
+        [UdonSynced] private string _artistScope = "";
+
         // ── URL(カタログに無い動画)。2026-09-28。
         //    URL には番号が無いので、<b>URL そのもの</b>を配ります。
         //    どれも人が URL 欄に打ち込んだものを受け渡すだけで、文字列から作ってはいません。
@@ -164,6 +167,7 @@ namespace SmartMediaPlatform.World.Udon
             _initialized = true;
 
             if (_queue == null) _queue = new int[0];
+            if (_artistScope == null) _artistScope = "";
 
             // 空の URL は null ではなく「空」で持つ(同期で null を送らないため)。
             if (_currentUrl == null) _currentUrl = VRCUrl.Empty;
@@ -325,6 +329,7 @@ namespace SmartMediaPlatform.World.Udon
             _currentMedia = current;
             _nextMedia = Session.PeekNextIndex();
             _accessPolicy = AccessPolicy;
+            _artistScope = Session.ArtistScope;
 
             // URL を流しているなら、URL そのものと番号も配る。
             UdonPlayerOptions options = Session.Options;
@@ -379,6 +384,9 @@ namespace SmartMediaPlatform.World.Udon
         {
             EnsureInitialized();
             if (!Enabled || Session == null) return;
+
+            // 0. 「このアーティストだけ流す」を写す(次の曲の選び方に効くので、状態より先に)。
+            Session.ApplySyncedArtistScope(_artistScope);
 
             // 0. 誰が操作できるか(マスターが切り替えたもの)を写す。
             if (_accessPolicy >= AccessEveryone && _accessPolicy <= AccessOwnerOnly)
@@ -490,7 +498,8 @@ namespace SmartMediaPlatform.World.Udon
                 || Session.IsPlaying != _playing
                 || Session.PeekNextIndex() != _nextMedia
                 || QueueChanged()
-                || ExternalChanged())
+                || ExternalChanged()
+                || Session.ArtistScope != _artistScope)
             {
                 Capture();
             }

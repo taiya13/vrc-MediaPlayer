@@ -891,6 +891,9 @@ namespace SmartMediaPlatform.World.Udon
         /// </summary>
         private int PickRecommendation()
         {
+            // 「このアーティストだけ流す」の間は、おすすめではなくそのアーティストの曲から選ぶ。
+            if (IsScoped(_artistScope)) return PickFromArtist();
+
             if (Recommendation == null || Store == null) return -1;
 
             int seed = ResolveSeedIndex();
@@ -984,10 +987,134 @@ namespace SmartMediaPlatform.World.Udon
             return chosen;
         }
 
+        // ───────── このアーティストだけ流す(2026-12-07)─────────
+        //
+        // 限定している間は、<b>再生予定が空になったときの次の曲</b>(おすすめ・▶▶・重ねるときの次)を
+        // そのアーティストの曲から選びます。人が再生予定に入れた曲は、今までどおり先に流れます。
+        // 同期で全員にそろえます(<see cref="UdonSyncCoordinator"/>)。
+
+        // 限定しているアーティスト。空なら限定していない。
+        private string _artistScope = "";
+
+        /// <summary>限定しているアーティスト。空なら限定していない。</summary>
+        public string ArtistScope { get { return _artistScope; } }
+
+        /// <summary>アーティストを限定しているか。</summary>
+        public bool IsArtistScoped { get { return IsScoped(_artistScope); } }
+
+        /// <summary>
+        /// <b>アーティストを限定する(空で解除)。</b>
+        /// 裏で読んでいた次の曲が別のアーティストなら、読み直してもらいます。
+        /// </summary>
+        public void SetArtistScope(string artist)
+        {
+            _artistScope = artist == null ? "" : artist.Trim();
+
+            // 取っておいた「次」は、限定する前に選んだものなので捨てる。
+            _reservedNext = -1;
+            _reservedFor = -2;
+
+            if (Crossfade != null) Crossfade.NotifyQueueChanged();
+        }
+
+        /// <summary>同期で届いた限定をそのまま当てる(持ち主以外の手元)。</summary>
+        public void ApplySyncedArtistScope(string artist)
+        {
+            string value = artist == null ? "" : artist;
+            if (value == _artistScope) return;
+
+            _artistScope = value;
+            _reservedNext = -1;
+            _reservedFor = -2;
+        }
+
+        /// <summary>
+        /// <b>このアーティストだけ流し始める。</b>いま鳴っているのがそのアーティストの曲ならそのまま続け、
+        /// そうでなければ(何も鳴っていない・URL・別の人)そのアーティストの曲をすぐ流します。
+        /// </summary>
+        /// <returns>そのアーティストの曲が鳴っている(鳴らし始めた)なら true。曲が無ければ false。</returns>
+        public bool PlayArtistOnly(string artist)
+        {
+            EnsureInitialized();
+            SetArtistScope(artist);
+            if (!IsScoped(_artistScope)) return false;
+
+            if (_currentIndex >= 0 && InArtistScope(Store.GetArtist(_currentIndex), _artistScope))
+            {
+                if (_isPlaying) return true;
+                return Play();
+            }
+
+            int pick = PickFromArtist();
+            if (pick < 0) return false;
+
+            _consecutiveErrors = 0;
+            return MoveTo(pick);
+        }
+
+        /// <summary>
+        /// 限定しているアーティストの曲から 1 つを等確率で選ぶ。
+        /// 1 周目はさっき聴いた曲を避け、2 周目は許し、3 周目はいまの曲も許す(1 曲しか無い人のため)。
+        /// </summary>
+        private int PickFromArtist()
+        {
+            int pick = PickFromArtistPass(true, false);
+            if (pick >= 0) return pick;
+
+            pick = PickFromArtistPass(false, false);
+            if (pick >= 0) return pick;
+
+            return PickFromArtistPass(false, true);
+        }
+
+        private int PickFromArtistPass(bool avoidRecent, bool allowCurrent)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!InArtistScope(Store.GetArtist(i), _artistScope)) continue;
+                if (!allowCurrent && i == _currentIndex) continue;
+                if (IndexInQueue(i) >= 0) continue;
+                if (avoidRecent && WasPlayedRecently(i)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = i;
+            }
+
+            return chosen;
+        }
+
+        // ── 以下 3 つは SmartMediaPlatform.World.UdonModel.ArtistScopeModel の写しです。
+
+        private string NormalizeArtist(string artist)
+        {
+            if (artist == null) return "";
+            return artist.Trim().ToLower();
+        }
+
+        private bool IsScoped(string scope)
+        {
+            return NormalizeArtist(scope).Length > 0;
+        }
+
+        private bool InArtistScope(string artist, string scope)
+        {
+            string wanted = NormalizeArtist(scope);
+            if (wanted.Length == 0) return true;
+
+            return NormalizeArtist(artist) == wanted;
+        }
+
         /// <summary>おすすめとして使えるか(カタログにあり、いま鳴っておらず、予定にも無い)。</summary>
         private bool IsUsableRecommendation(int candidate)
         {
             if (!IsInCatalog(candidate)) return false;
+            if (!InArtistScope(Store.GetArtist(candidate), _artistScope)) return false;
             if (candidate == _currentIndex) return false;
             if (IndexInQueue(candidate) >= 0) return false;
             return true;

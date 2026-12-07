@@ -375,10 +375,11 @@ namespace SmartMediaPlatform.World.EditorTools
             {
                 // 幅は 400 で足ります。ここを textWidth いっぱいにすると、
                 // 同じ行の右端に置く「操作している人」と枠が重なります。
-                UdonWorldUiKit.Label(
+                view.KickerText = UdonWorldUiKit.FittedLabel(
                     section, "Kicker", 0f, 4f, 400f, kickerHeight,
-                    UdonMediaTheme.TextCaption, TextAnchor.LowerLeft,
-                    UdonMediaTheme.TextMuted).text = "い ま 流 れ て い る";
+                    UdonMediaTheme.TextCaption, 12, TextAnchor.LowerLeft,
+                    UdonMediaTheme.TextMuted);
+                view.KickerText.text = view.KickerLabel;
             }
 
             // ── 曲名。<b>この画面でいちばん大きい文字</b>。
@@ -1371,6 +1372,31 @@ namespace SmartMediaPlatform.World.EditorTools
             view.ScrollHomeButton = home.gameObject;
             view.ScrollUpButton = up.gameObject;
             view.ScrollDownButton = down.gameObject;
+
+            // ── 「〇〇だけ流す」(2026-12-07)。曲の一覧だけ、件数と ▲▲ のあいだに置く。
+            //    レールでアーティストを選んだときと、限定しているときだけ出ます。
+            if (source == UdonMediaListView.SourceLibrary)
+            {
+                float scopeX = 300f + UdonMediaTheme.Space2;
+                float scopeWidth = homeX - UdonMediaTheme.Space2 - scopeX;
+
+                Button scope = UdonWorldUiKit.HitArea(
+                    page, "ArtistScope", scopeX, footerY, scopeWidth, FooterHeight, UdonMediaTheme.Surface);
+                UdonWorldUiKit.ApplyRadius(scope.targetGraphic as Image, radius);
+                UdonWorldUiKit.AddGlassEdge(scope.targetGraphic as Image, scopeWidth, radius);
+
+                Text scopeLabel = UdonWorldUiKit.FittedLabel(
+                    scope.transform, "Label", UdonMediaTheme.Space2, 0f,
+                    scopeWidth - UdonMediaTheme.Space2 * 2f, FooterHeight,
+                    UdonMediaTheme.TextCaption, 12, TextAnchor.MiddleCenter, UdonMediaTheme.TextPrimary);
+                scopeLabel.text = "▶ このアーティストだけ流す";
+
+                view.ArtistScopeButton = scope.gameObject;
+                view.ArtistScopeLabel = scopeLabel;
+
+                UdonWorldUiKit.Wire(scope, view, "ToggleArtistScope", "このアーティストだけ流す");
+                scope.gameObject.SetActive(false);
+            }
 
             UdonWorldUiKit.Wire(home, view, "ScrollHome", "再生中 / 先頭へ");
             UdonWorldUiKit.Wire(up, view, "ScrollUp", "上へ(続けて押すと速い)");

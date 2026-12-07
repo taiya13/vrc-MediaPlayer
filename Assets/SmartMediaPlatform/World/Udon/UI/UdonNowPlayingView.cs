@@ -38,6 +38,12 @@ namespace SmartMediaPlatform.World.Udon.UI
         public UdonMediaPanel Panel;
 
         [Header("文字(空でも動く)")]
+        [Tooltip("帯のいちばん上の小さな見出し。「〇〇だけ流しています」もここに出す")]
+        public Text KickerText;
+
+        [Tooltip("ふだんの見出し")]
+        public string KickerLabel = "い ま 流 れ て い る";
+
         public Text TitleText;
 
         [Tooltip("アーティスト / ジャンル")]
@@ -207,6 +213,7 @@ namespace SmartMediaPlatform.World.Udon.UI
         public void Refresh()
         {
             RefreshSyncOwner();
+            RefreshKicker();
 
             if (Session == null)
             {
@@ -290,6 +297,18 @@ namespace SmartMediaPlatform.World.Udon.UI
         }
 
         // ───────── 内部 ─────────
+
+        /// <summary>アーティストを限定している間は、見出しをそれに変える(いま何が起きているか分かるように)。</summary>
+        private void RefreshKicker()
+        {
+            if (KickerText == null) return;
+
+            string label = Session != null && Session.IsArtistScoped
+                ? Session.ArtistScope + " だけ流しています"
+                : KickerLabel;
+
+            SetText(KickerText, label);
+        }
 
         // いまのエラーを、もう結果の行に出したか。
         private bool _errorReported;
