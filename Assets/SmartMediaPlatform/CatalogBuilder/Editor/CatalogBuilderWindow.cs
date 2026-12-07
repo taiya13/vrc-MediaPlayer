@@ -1900,6 +1900,12 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
             _checkedIds.Clear();
             _syncReport = null;
             _nextSyncCheck = 0;
+            _libraryMessage = "";
+            _libraryQuery = "";
+            _lastRemoved = null;
+            _lastRemovedAt = -1;
+            _libraryGroupingReady = false;
+            _libraryGrouping.Clear();
 
             if (_asset == null)
             {

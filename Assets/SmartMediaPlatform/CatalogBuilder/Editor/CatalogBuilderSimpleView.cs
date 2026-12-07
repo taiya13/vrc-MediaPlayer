@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using System;
+using System.Collections.Generic;
 using SmartMediaPlatform.Catalog;
 using SmartMediaPlatform.Catalog.Assets;
 using UnityEditor;
@@ -68,7 +69,8 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
             GUILayout.FlexibleSpace();
 
             bool expert = GUILayout.Toggle(
-                _expertMode, "くわしく", EditorStyles.toolbarButton, GUILayout.Width(72f));
+                _expertMode, _expertMode ? "ふだんの画面に戻る" : "表で細かく編集",
+                EditorStyles.toolbarButton, GUILayout.Width(120f));
 
             if (expert != _expertMode)
             {
@@ -80,14 +82,22 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
         }
 
         // ───────── ふだんの画面 ─────────
+        //
+        // 2026-12-07 に組み直しました。上から
+        //   1. いまの状態(何曲・ワールドに反映済みか)と「ワールドへ反映」
+        //   2. 曲を足す(URL を貼る → 選ぶ → 足す)
+        //   3. 入っている曲(探す・ジャンルを付ける・消す)
+        // の 3 つだけです。
+        //
+        // <b>ふだんの画面では、変えたらすぐ保存します。</b>以前は「足す」のあと保存が要るのに
+        // 保存ボタンがこの画面に無く、そのまま「ワールドへ反映」を押すと
+        // <b>足した曲が入らないまま焼かれていました</b>。
 
         private void DrawSimpleFlow()
         {
             _simpleScroll = EditorGUILayout.BeginScrollView(_simpleScroll);
 
             EditorGUILayout.Space(6f);
-            DrawSteps();
-            EditorGUILayout.Space(10f);
 
             if (_asset == null)
             {
@@ -96,68 +106,125 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
                 return;
             }
 
+            DrawStatusCard();
+            EditorGUILayout.Space(12f);
+
+            DrawSectionTitle("曲を足す");
             DrawStepFetch();
-            EditorGUILayout.Space(10f);
 
             if (!_selection.IsEmpty)
             {
-                DrawStepChoose();
                 EditorGUILayout.Space(10f);
+                DrawStepChoose();
             }
 
-            DrawStepPublish();
+            EditorGUILayout.Space(16f);
+            DrawLibrary();
 
             EditorGUILayout.Space(12f);
             EditorGUILayout.EndScrollView();
         }
 
-        /// <summary>
-        /// <b>いま何をする番か。</b>
-        /// 4 つのうち 1 つだけを明るくします。「次はこれ」が読めれば、
-        /// 説明を読まなくても進めます。
-        /// </summary>
-        private void DrawSteps()
+        private static void DrawSectionTitle(string text)
         {
-            int current = CurrentStep();
+            var style = new GUIStyle(EditorStyles.boldLabel);
+            style.fontSize = 13;
+            GUILayout.Label(text, style);
+        }
 
-            string[] names = { "① 取得", "② 選ぶ", "③ 足す", "④ ワールドへ" };
+        /// <summary>
+        /// <b>いまの状態と、ワールドへ反映するボタン。</b>いちばん上に置きます。
+        /// 「足したのにワールドに出ない」のほとんどは反映し忘れなので、
+        /// 反映が要るときだけボタンを目立たせ、要らないときは「反映済み」と出します。
+        /// </summary>
+        private void DrawStatusCard()
+        {
+            RefreshSyncReport(false);
+
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
 
             EditorGUILayout.BeginHorizontal();
-
-            for (int i = 0; i < names.Length; i++)
+            var name = new GUIStyle(EditorStyles.boldLabel);
+            name.fontSize = 14;
+            GUILayout.Label(_asset.name + "  —  " + _draft.Count + " 曲", name);
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("別のカタログ", EditorStyles.miniButton, GUILayout.Width(80f)))
             {
-                var style = new GUIStyle(EditorStyles.miniLabel);
-                style.alignment = TextAnchor.MiddleCenter;
-
-                bool active = i == current;
-                bool done = i < current;
-
-                style.fontStyle = active ? FontStyle.Bold : FontStyle.Normal;
-                style.normal.textColor = active
-                    ? AccentText()
-                    : (done ? DoneText() : MutedText());
-
-                GUILayout.Label(names[i], style, GUILayout.Height(20f));
-
-                if (i < names.Length - 1)
+                if (ConfirmDiscard())
                 {
-                    var arrow = new GUIStyle(EditorStyles.miniLabel);
-                    arrow.normal.textColor = MutedText();
-                    GUILayout.Label("→", arrow, GUILayout.Width(18f));
+                    _asset = null;
+                    ReloadFromAsset();
+                    GUIUtility.ExitGUI();
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+
+            int targets = CatalogUrlTableBridge.IsAvailable ? CatalogUrlTableBridge.CountInScene() : 0;
+            bool needsBake = _dirty
+                             || (_syncReport != null && _syncReport.Checked && !_syncReport.InSync);
+
+            var state = new GUIStyle(EditorStyles.label);
+            state.wordWrap = true;
+
+            if (!CatalogUrlTableBridge.IsAvailable)
+            {
+                state.normal.textColor = MutedText();
+                GUILayout.Label("VRChat SDK が見つからないので、ワールドへ反映できません。", state);
+            }
+            else if (targets == 0)
+            {
+                state.normal.textColor = WarningText();
+                GUILayout.Label(
+                    "シーンに SmartMediaPlayer がありません。"
+                    + "Tools > Smart Media Platform > SmartMediaPlayer を作る で置いてから反映してください。",
+                    state);
+            }
+            else if (_draft.Count == 0)
+            {
+                state.normal.textColor = MutedText();
+                GUILayout.Label("まだ 1 曲も入っていません。下の欄に URL を貼って曲を足してください。", state);
+            }
+            else if (needsBake)
+            {
+                state.normal.textColor = WarningText();
+                GUILayout.Label(
+                    "● ワールドにはまだ反映されていません。下のボタンを押すと、ワールドで流せるようになります。",
+                    state);
+            }
+            else
+            {
+                state.normal.textColor = AccentText();
+                GUILayout.Label("✓ ワールドに反映済みです。", state);
+            }
+
+            using (new EditorGUI.DisabledScope(targets == 0 || _draft.Count == 0))
+            {
+                var button = new GUIStyle(GUI.skin.button);
+                button.fontStyle = needsBake ? FontStyle.Bold : FontStyle.Normal;
+
+                if (GUILayout.Button(needsBake ? "ワールドへ反映する" : "もう一度ワールドへ反映する",
+                                     button, GUILayout.Height(needsBake ? 34f : 22f)))
+                {
+                    // 保存していないぶんがあれば、先に保存する(保存したものしか焼けないため)。
+                    if (_dirty) SaveToAsset();
+                    Bake();
                 }
             }
 
-            EditorGUILayout.EndHorizontal();
+            if (_libraryMessage.Length > 0)
+            {
+                EditorGUILayout.Space(2f);
+                EditorGUILayout.HelpBox(_libraryMessage, MessageType.Info);
+            }
+
+            EditorGUILayout.EndVertical();
         }
 
-        private int CurrentStep()
-        {
-            if (_asset == null) return 0;
-            if (!_selection.IsEmpty) return 1;
-            if (_draft.Count == 0) return 0;
-            if (_syncReport != null && _syncReport.Checked && !_syncReport.InSync) return 3;
-            return 3;
-        }
+        /// <summary>
+        /// 足した・消した・ジャンルを変えた、の結果。いちばん上の状態の欄に出します
+        /// (取得の結果は、取得ボタンのすぐ下に出す <c>_importMessage</c> のほう)。
+        /// </summary>
+        private string _libraryMessage = "";
 
         // ───────── ① カタログを決める ─────────
 
@@ -189,6 +256,23 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
                 _asset = picked;
                 ReloadFromAsset();
             }
+
+            // プロジェクトにあるカタログは、探さなくても押せるように並べる。
+            var found = CatalogDraftIO.FindAll();
+            if (found.Length == 0) return;
+
+            EditorGUILayout.Space(6f);
+            EditorGUILayout.LabelField("プロジェクトにあるカタログ", EditorStyles.miniBoldLabel);
+
+            for (int i = 0; i < found.Length; i++)
+            {
+                if (!GUILayout.Button(found[i].name + "   (" + AssetDatabase.GetAssetPath(found[i]) + ")",
+                                      EditorStyles.miniButton)) continue;
+
+                _asset = found[i];
+                ReloadFromAsset();
+                GUIUtility.ExitGUI();
+            }
         }
 
         // ───────── ① 取得 ─────────
@@ -217,9 +301,8 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
                 return;
             }
 
-            EditorGUILayout.LabelField("YouTube の URL を貼る", EditorStyles.boldLabel);
             EditorGUILayout.LabelField(
-                "チャンネル・再生リスト・動画 1 本、どれでも構いません。",
+                "YouTube の URL を貼ってください。チャンネル・再生リスト・動画 1 本、どれでも構いません。",
                 EditorStyles.wordWrappedMiniLabel);
 
             EditorGUILayout.Space(2f);
@@ -251,6 +334,7 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
 
             DrawImportOptions(importer);
 
+            // 取得の結果(何件取れた・失敗した)は、押したボタンのすぐ下に出す。
             if (_importMessage.Length > 0)
             {
                 EditorGUILayout.Space(4f);
@@ -348,8 +432,8 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
         private void DrawStepChoose()
         {
             EditorGUILayout.LabelField(
-                "入れるものを選ぶ  (" + _selection.SelectedCount
-                + " / " + _selection.Count + " 件)", EditorStyles.boldLabel);
+                "入れる曲を選ぶ  (" + _selection.SelectedCount
+                + " / " + _selection.Count + " 件を選択中。絵を押すと選ぶ / 外す)", EditorStyles.boldLabel);
 
             EditorGUILayout.BeginHorizontal();
 
@@ -493,53 +577,295 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
             using (new EditorGUI.DisabledScope(selected == 0))
             {
                 string caption = "選んだ " + selected + " 件をカタログに足す";
-                if (fresh != selected) caption += "(増えるのは " + fresh + " 件)";
+                if (fresh != selected) caption += "(新しく増えるのは " + fresh + " 件)";
 
                 if (GUILayout.Button(caption, GUILayout.Height(36f)))
                 {
                     // ふだんの画面では、混ぜ方は「すでにある物は飛ばす」で固定。
-                    // 上書きしたい人は「くわしく」で選べます。
+                    // 上書きしたい人は「表で細かく編集」で選べます。
                     _mergeMode = CatalogDraft.MergeSkip;
                     ApplySelection();
+
+                    // ふだんの画面では、足したらすぐ保存する(保存ボタンを探させない)。
+                    SaveToAsset();
+                    _libraryMessage = fresh + " 曲を足して保存しました。"
+                                      + "ワールドで流すには「ワールドへ反映する」を押してください。";
+
+                    // 足し終わった取得結果は片付ける(画面を短く保つ)。
+                    ClearImportResult();
+                    GUIUtility.ExitGUI();
                 }
             }
         }
 
-        // ───────── ④ ワールドへ ─────────
+        // ───────── 入っている曲 ─────────
+        //
+        // ふだんの画面で、<b>曲を見る・ジャンルを付ける・消す</b>までできるようにします(2026-12-07)。
+        // 以前はこれだけのために「くわしく」(表の画面)へ行く必要がありました。
+        // 変えたらすぐ保存します。消したものは 1 つだけ「元に戻す」で戻せます。
 
-        private void DrawStepPublish()
+        private string _libraryQuery = "";
+        private readonly CatalogItemFilter _libraryFilter = new CatalogItemFilter();
+        private readonly CatalogItemGrouping _libraryGrouping = new CatalogItemGrouping();
+        private bool _libraryGroupingReady;
+
+        // 直前に消した 1 曲(元に戻す用)
+        private CatalogDraftItem _lastRemoved;
+        private int _lastRemovedAt = -1;
+
+        private const string NoGenreLabel = "(ジャンルなし)";
+
+        private void DrawLibrary()
         {
-            EditorGUILayout.LabelField(
-                "カタログの中身  " + _draft.Count + " 曲", EditorStyles.boldLabel);
+            DrawSectionTitle("入っている曲  (" + _draft.Count + " 曲)");
 
             if (_draft.Count == 0)
             {
-                EditorGUILayout.HelpBox(
-                    "まだ 1 曲も入っていません。上の欄に URL を貼って取得してください。",
-                    MessageType.Info);
+                EditorGUILayout.LabelField("まだありません。", EditorStyles.miniLabel);
                 return;
             }
 
-            bool dirty = _syncReport != null && _syncReport.Checked && !_syncReport.InSync;
+            DrawUndoRemove();
 
-            if (dirty)
+            // ── 探す欄と、開く / たたむ
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Label("探す", GUILayout.Width(32f));
+            _libraryQuery = EditorGUILayout.TextField(_libraryQuery);
+            if (GUILayout.Button("全部開く", EditorStyles.miniButtonLeft, GUILayout.Width(64f)))
             {
-                EditorGUILayout.HelpBox(
-                    "カタログとワールドの中身が違います。\n"
-                    + "下のボタンを押すまで、ワールドには反映されません。",
-                    MessageType.Warning);
+                _libraryGrouping.ExpandAll();
+            }
+            if (GUILayout.Button("全部たたむ", EditorStyles.miniButtonRight, GUILayout.Width(72f)))
+            {
+                _libraryGrouping.CollapseAll();
+            }
+            EditorGUILayout.EndHorizontal();
+
+            // ── ジャンルの自動判定
+            EditorGUILayout.BeginHorizontal();
+            if (GUILayout.Button("ジャンルが無い曲に、自動でジャンルを付ける", EditorStyles.miniButton))
+            {
+                int[] all = new int[_draft.Count];
+                for (int i = 0; i < all.Length; i++) all[i] = i;
+
+                int changed = CatalogBulkEdit.ClassifyGenres(
+                    _draft.Items, all, Genres.GenreClassifier.Shared, false);
+
+                SaveIfChanged(changed, changed + " 曲にジャンルを付けました(曲名・チャンネル名から判断。違っていたら下で直せます)。",
+                              "付けられるジャンルはありませんでした。");
+            }
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.Space(4f);
+
+            _libraryFilter.Query = _libraryQuery;
+            var visible = new HashSet<int>(_libraryFilter.Apply(_draft.Items));
+            bool searching = !string.IsNullOrWhiteSpace(_libraryQuery);
+
+            if (visible.Count == 0)
+            {
+                EditorGUILayout.LabelField("「" + _libraryQuery + "」に合う曲はありません。", EditorStyles.miniLabel);
+                return;
             }
 
-            EditorGUILayout.Space(2f);
+            _libraryGrouping.Build(_draft.Items);
 
-            if (GUILayout.Button("ワールドへ反映する(VRCUrl へ焼く)", GUILayout.Height(36f)))
+            // チャンネルがたくさんあるときは、最初はたたんでおく(全部開くと長すぎる)。
+            if (!_libraryGroupingReady)
             {
-                Bake();
+                if (_libraryGrouping.GroupCount > 3) _libraryGrouping.CollapseAll();
+                _libraryGroupingReady = true;
             }
 
-            EditorGUILayout.LabelField(
-                "VRCUrl は実行時に作れないので、ここで焼いた URL だけが再生できます。",
-                EditorStyles.wordWrappedMiniLabel);
+            string[] genres = GenreChoices();
+            int removeAt = -1;
+
+            for (int group = 0; group < _libraryGrouping.GroupCount; group++)
+            {
+                int[] members = _libraryGrouping.GetIndices(group);
+
+                var shown = new List<int>();
+                for (int i = 0; i < members.Length; i++)
+                {
+                    if (visible.Contains(members[i])) shown.Add(members[i]);
+                }
+                if (shown.Count == 0) continue;
+
+                // 探しているときは、当たった曲が見えるように開いて見せる。
+                bool expanded = searching || _libraryGrouping.IsExpanded(group);
+
+                EditorGUILayout.BeginHorizontal();
+
+                bool open = EditorGUILayout.Foldout(
+                    expanded, _libraryGrouping.GetName(group) + "  (" + shown.Count + " 曲)", true);
+                if (!searching) _libraryGrouping.SetExpanded(group, open);
+
+                GUILayout.FlexibleSpace();
+
+                // まとめてジャンルを付ける(このチャンネルの曲全部)。
+                int bulk = EditorGUILayout.Popup(0, BulkGenreChoices(genres), GUILayout.Width(150f));
+                if (bulk > 0)
+                {
+                    string value = genres[bulk - 1] == NoGenreLabel ? "" : genres[bulk - 1];
+                    int changed = CatalogBulkEdit.SetGenre(_draft.Items, shown.ToArray(), value);
+
+                    SaveIfChanged(changed,
+                                  _libraryGrouping.GetName(group) + " の " + changed + " 曲のジャンルを「"
+                                  + (value.Length == 0 ? NoGenreLabel : value) + "」にしました。",
+                                  "ジャンルはもともと「" + (value.Length == 0 ? NoGenreLabel : value) + "」でした。");
+                }
+
+                EditorGUILayout.EndHorizontal();
+
+                if (!open && !searching) continue;
+
+                for (int i = 0; i < shown.Count; i++)
+                {
+                    if (DrawLibraryRow(shown[i], genres)) removeAt = shown[i];
+                }
+
+                EditorGUILayout.Space(2f);
+            }
+
+            // 消すのは描き終わってから(描いている途中で数が変わると、Unity の画面が崩れるため)。
+            if (removeAt >= 0)
+            {
+                RemoveFromLibrary(removeAt);
+                GUIUtility.ExitGUI();
+            }
+        }
+
+        /// <summary>1 曲ぶん。消してほしければ true。</summary>
+        private bool DrawLibraryRow(int index, string[] genres)
+        {
+            CatalogDraftItem item = _draft.GetAt(index);
+            if (item == null) return false;
+
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Space(16f);
+
+            DrawThumbnail(item, 64f);
+
+            var title = new GUIStyle(EditorStyles.label);
+            title.clipping = TextClipping.Clip;
+            GUILayout.Label(new GUIContent(item.Title, item.Title + "\n" + item.Url), title,
+                            GUILayout.MinWidth(80f), GUILayout.ExpandWidth(true));
+
+            GUILayout.Label(FormatDuration(item.DurationSeconds), EditorStyles.miniLabel, GUILayout.Width(40f));
+
+            string current = string.IsNullOrWhiteSpace(item.Genre) ? NoGenreLabel : item.Genre.Trim();
+            int at = Array.IndexOf(genres, current);
+            if (at < 0) at = 0;
+
+            int picked = EditorGUILayout.Popup(at, genres, GUILayout.Width(110f));
+            if (picked != at)
+            {
+                item.Genre = genres[picked] == NoGenreLabel ? "" : genres[picked];
+                SaveIfChanged(1, "「" + item.Title + "」のジャンルを「" + genres[picked] + "」にしました。", "");
+            }
+
+            bool remove = GUILayout.Button(new GUIContent("×", "この曲をカタログから消す"),
+                                           EditorStyles.miniButton, GUILayout.Width(22f));
+
+            EditorGUILayout.EndHorizontal();
+            return remove;
+        }
+
+        private void RemoveFromLibrary(int index)
+        {
+            CatalogDraftItem item = _draft.GetAt(index);
+            if (item == null) return;
+
+            _lastRemoved = item.Clone();
+            _lastRemovedAt = index;
+
+            _draft.RemoveAt(index);
+            _checkedIds.Remove(item.Id == null ? "" : item.Id.Trim());
+            if (_selected >= _draft.Count) _selected = _draft.Count - 1;
+
+            SaveToAsset();
+            _libraryMessage = "「" + item.Title + "」を消しました。";
+        }
+
+        /// <summary>直前に消した 1 曲を、元の位置へ戻す。</summary>
+        private void DrawUndoRemove()
+        {
+            if (_lastRemoved == null) return;
+
+            EditorGUILayout.BeginHorizontal(EditorStyles.helpBox);
+            GUILayout.Label("「" + _lastRemoved.Title + "」を消しました。", EditorStyles.wordWrappedMiniLabel);
+
+            if (GUILayout.Button("元に戻す", GUILayout.Width(72f)))
+            {
+                int at = _draft.Add(_lastRemoved);
+
+                // Add は末尾に足すので、隣と入れ替えながら元の位置まで上げる。
+                while (at > _lastRemovedAt && _draft.Move(at, -1)) at--;
+
+                _libraryMessage = "「" + _lastRemoved.Title + "」を戻しました。";
+                _lastRemoved = null;
+                _lastRemovedAt = -1;
+
+                SaveToAsset();
+                GUIUtility.ExitGUI();
+            }
+
+            if (GUILayout.Button("閉じる", GUILayout.Width(56f)))
+            {
+                _lastRemoved = null;
+                _lastRemovedAt = -1;
+                GUIUtility.ExitGUI();
+            }
+
+            EditorGUILayout.EndHorizontal();
+        }
+
+        /// <summary>
+        /// ジャンルの選択肢。決まったジャンル + いまのカタログで使っているジャンル。
+        /// 先頭は「ジャンルなし」。
+        /// </summary>
+        private string[] GenreChoices()
+        {
+            var list = new List<string> { NoGenreLabel };
+
+            IReadOnlyList<Genres.GenreRule> rules = Genres.GenreClassifier.Shared.Dictionary.Rules;
+            for (int i = 0; i < rules.Count; i++)
+            {
+                if (rules[i] != null && !list.Contains(rules[i].Genre)) list.Add(rules[i].Genre);
+            }
+
+            if (!list.Contains(Genres.GenreClassifier.Unknown)) list.Add(Genres.GenreClassifier.Unknown);
+
+            string[] used = CatalogItemFilter.CollectGenres(_draft.Items);
+            for (int i = 0; i < used.Length; i++)
+            {
+                if (!list.Contains(used[i])) list.Add(used[i]);
+            }
+
+            return list.ToArray();
+        }
+
+        private static string[] BulkGenreChoices(string[] genres)
+        {
+            var list = new string[genres.Length + 1];
+            list[0] = "まとめてジャンルを付ける…";
+            for (int i = 0; i < genres.Length; i++) list[i + 1] = genres[i];
+            return list;
+        }
+
+        /// <summary>変わったものがあれば保存して、結果を上の欄に出す。</summary>
+        private void SaveIfChanged(int changed, string doneMessage, string nothingMessage)
+        {
+            if (changed > 0)
+            {
+                SaveToAsset();
+                _libraryMessage = doneMessage;
+            }
+            else if (nothingMessage.Length > 0)
+            {
+                _libraryMessage = nothingMessage;
+            }
+            Repaint();
         }
 
         // ───────── 色 ─────────
@@ -552,6 +878,13 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
             return IsDark()
                 ? new Color(0.35f, 0.82f, 0.76f)
                 : new Color(0.05f, 0.45f, 0.42f);
+        }
+
+        private static Color WarningText()
+        {
+            return IsDark()
+                ? new Color(0.95f, 0.72f, 0.35f)
+                : new Color(0.62f, 0.38f, 0.02f);
         }
 
         private static Color DoneText()

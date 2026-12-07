@@ -477,6 +477,7 @@ namespace UnityEngine
         public GUIStyle(GUIStyle other) { }
         public bool richText { get; set; }
         public bool wordWrap { get; set; }
+        public TextClipping clipping { get; set; }
         public int fontSize { get; set; }
         public FontStyle fontStyle { get; set; }
         public TextAnchor alignment { get; set; }
@@ -492,6 +493,8 @@ namespace UnityEngine
     public class GUIStyleState { public Color textColor { get; set; } public Texture2D background { get; set; } }
     public class RectOffset { public RectOffset() { } public RectOffset(int l, int r, int t, int b) { } public int left { get; set; } public int right { get; set; } public int top { get; set; } public int bottom { get; set; } }
     public enum FontStyle { Normal, Bold, Italic, BoldAndItalic }
+    public enum TextClipping { Overflow, Clip }
+    public static class GUIUtility { public static void ExitGUI() { } public static int hotControl { get; set; } public static int keyboardControl { get; set; } }
     public enum TextAnchor { UpperLeft, UpperCenter, UpperRight, MiddleLeft, MiddleCenter, MiddleRight, LowerLeft, LowerCenter, LowerRight }
 
     public class GUIContent
@@ -531,6 +534,7 @@ namespace UnityEngine
         public static bool Button(string text, params GUILayoutOption[] options) { return false; }
         public static bool Button(string text, GUIStyle style, params GUILayoutOption[] options) { return false; }
         public static bool Button(GUIContent content, params GUILayoutOption[] options) { return false; }
+        public static bool Button(GUIContent content, GUIStyle style, params GUILayoutOption[] options) { return false; }
         public static bool RepeatButton(string text, params GUILayoutOption[] options) { return false; }
         public static bool Toggle(bool value, string text, params GUILayoutOption[] options) { return false; }
         public static bool Toggle(bool value, string text, GUIStyle style, params GUILayoutOption[] options) { return false; }
