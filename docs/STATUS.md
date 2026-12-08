@@ -292,6 +292,10 @@ PCなら大抵の言語がそのまま出るはずだが、**Questでの表示�
   次の原因候補:Canvas に付けていた「VRC Ui Shape」が**土台の型 `VRC_UiShape`**(SDKBase)だった。
   SDK3 用の `VRCUiShape` を先に探して付け、土台だけ付いていたら外して付け直すよう変更(`UdonWorldUiKit.UiShapeType`)。
   ユーザーに Inspector の部品名(「VRC Ui Shape」か「VRC_Ui Shape」か)を確認中。
+- **2026-12-08 解決(実機確認)**:Canvas に VRC Ui Shape が**そもそも付いていなかった**(土台の型を先に探して付け損ねていた)。
+  手で Add Component → VRC Ui Shape を付けたら、試しのパネルが VR のレーザーで「うごくぞー!!」。
+  → 作った最初から uGUI が効かなかった本当の原因。コードは `VRCUiShape` を先に探すよう直し済み。
+  次:本体の操作盤もレーザーで操作する形(`UseInteract = false`)へ切り替えるか相談。
 
 ### 完了済み(参考)
 
