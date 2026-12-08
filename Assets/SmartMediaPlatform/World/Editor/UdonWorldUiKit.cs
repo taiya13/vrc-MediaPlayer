@@ -1091,7 +1091,7 @@ namespace SmartMediaPlatform.World.EditorTools
             //    型は SDK の版で名前空間が変わることがあるので、
             //    名前で探します。見つからなければ、Editor 確認用として
             //    そのまま進めます(実機では要調査、とログに残す)。
-            Type shapeType = FindTypeByName("VRC_UiShape") ?? FindTypeByName("VRCUiShape");
+            Type shapeType = UiShapeType();
             if (shapeType != null)
             {
                 go.AddComponent(shapeType);
@@ -1177,7 +1177,7 @@ namespace SmartMediaPlatform.World.EditorTools
         {
             if (root == null) return 0;
 
-            Type shapeType = FindTypeByName("VRC_UiShape") ?? FindTypeByName("VRCUiShape");
+            Type shapeType = UiShapeType();
             if (shapeType == null) return 0;
 
             var canvases = root.GetComponentsInChildren<Canvas>(true);
@@ -1186,6 +1186,10 @@ namespace SmartMediaPlatform.World.EditorTools
             foreach (var canvas in canvases)
             {
                 if (canvas == null || canvas.renderMode != RenderMode.WorldSpace) continue;
+
+                // 古い型(土台の VRC_UiShape)だけが付いていたら、外して付け直す。
+                RemoveLegacyUiShape(canvas.gameObject, shapeType);
+
                 if (canvas.GetComponent(shapeType) != null) continue;
 
                 canvas.gameObject.AddComponent(shapeType);
@@ -1193,6 +1197,41 @@ namespace SmartMediaPlatform.World.EditorTools
             }
 
             return added;
+        }
+
+        /// <summary>
+        /// <b>Canvas に付ける「VRC Ui Shape」の型。</b>2026-12-08 に探す順を入れ替えました。
+        ///
+        /// 名前の似た型が 2 つあります。
+        /// <list type="bullet">
+        /// <item><c>VRCUiShape</c>(<c>VRC.SDK3.Components</c>)…… いまの VRChat(SDK3)のワールド用。Inspector では「VRC Ui Shape」</item>
+        /// <item><c>VRC_UiShape</c>(<c>VRC.SDKBase</c>)…… その土台</item>
+        /// </list>
+        /// 以前は<b>土台のほうを先に探して付けていました</b>。土台だけでは、実機で Canvas が UI として
+        /// 扱われない可能性があり、「ワールドの UI(つまみ・レーザー)が一度も効かなかった」原因候補です。
+        /// </summary>
+        public static Type UiShapeType()
+        {
+            return FindTypeByName("VRCUiShape") ?? FindTypeByName("VRC_UiShape");
+        }
+
+        /// <summary>
+        /// 土台の型(<c>VRC_UiShape</c> そのもの)が付いていれば外す。<paramref name="preferred"/> が土台なら何もしない。
+        /// </summary>
+        /// <returns>外したら true。</returns>
+        public static bool RemoveLegacyUiShape(GameObject target, Type preferred)
+        {
+            if (target == null || preferred == null || preferred.Name == "VRC_UiShape") return false;
+
+            bool removed = false;
+            foreach (var component in target.GetComponents<Component>())
+            {
+                if (component == null || component.GetType().Name != "VRC_UiShape") continue;
+
+                UnityEngine.Object.DestroyImmediate(component, true);
+                removed = true;
+            }
+            return removed;
         }
     }
 }

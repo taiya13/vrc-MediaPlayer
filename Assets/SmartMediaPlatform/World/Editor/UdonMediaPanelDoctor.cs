@@ -106,20 +106,8 @@ namespace SmartMediaPlatform.World.EditorTools
 
         private static Type FindUiShapeType()
         {
-            foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
-            {
-                Type[] types;
-                try { types = assembly.GetTypes(); }
-                catch (System.Reflection.ReflectionTypeLoadException e) { types = e.Types; }
-                if (types == null) continue;
-
-                foreach (var type in types)
-                {
-                    if (type == null) continue;
-                    if (type.Name == "VRC_UiShape" || type.Name == "VRCUiShape") return type;
-                }
-            }
-            return null;
+            // いまの SDK3 用(VRCUiShape)を先に探す。土台(VRC_UiShape)だけでは効かない可能性がある。
+            return UdonWorldUiKit.UiShapeType();
         }
 
         private static int CountWorldSpaceCanvases(UdonMediaPanel[] panels)
