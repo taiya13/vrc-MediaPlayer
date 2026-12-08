@@ -912,20 +912,44 @@ namespace SmartMediaPlatform.World.Udon
                 seedId, _queueCount + RecentSkipDepth + 8, _queue, _queueCount);
             if (count <= 0) return -1;
 
+            // ── 0 周目:<b>できるだけ、いまの曲と同じジャンル</b>から選ぶ(2026-12-08)。
+            //
+            //    上位から等確率で引くだけだと、同じジャンルの曲が少ないカタログでは
+            //    「hiphop を聴いていたのに次が AOR」になりやすい(実機で報告あり)。
+            //    同じジャンルがおすすめの上位に無ければ、カタログ全体の同じジャンルから引きます。
+            //    どちらにも無いときだけ、今までどおりジャンルを問わずに選びます。
+            if (KeepGenre)
+            {
+                string genre = Store.GetGenre(seed);
+                if (!IsBlankGenre(genre))
+                {
+                    int same = PickRandomUsable(count, true, genre);
+                    if (same >= 0) return same;
+
+                    same = PickSameGenreFromCatalog(genre);
+                    if (same >= 0) return same;
+
+                    // 同じジャンルを全部さっき聴いてしまったら、<b>いちばん前に聴いた曲</b>へ戻る。
+                    // ジャンルを変えるより、少し前の曲が流れるほうが「同じ雰囲気」が続く。
+                    same = PickSameGenreLongestAgo(genre);
+                    if (same >= 0) return same;
+                }
+            }
+
             // ── 1 周目:さっき聴いたばかりのものを避けて、<b>ランダムに</b>選ぶ。
             //
             //    <b>先頭から順に選んではいけません。</b>
             //    「A に似ている B」は、たいてい「B に似ている A」でもあるので、
             //    いつも 1 位を取ると A → B → A → B と往復します。
             //    直近に聴いたものを避けたうえで、残りから等確率で引きます。
-            int pick = PickRandomUsable(count, true);
+            int pick = PickRandomUsable(count, true, "");
             if (pick >= 0) return pick;
 
             // ── 2 周目:それでも見つからないなら、さっき聴いたものも許す。
             //
             //    曲が少ないカタログでは、避けているだけで候補が尽きます。
             //    <b>止まるより、少し前に聴いた曲でも流れ続けるほうがまし</b>です。
-            pick = PickRandomUsable(count, false);
+            pick = PickRandomUsable(count, false, "");
             if (pick >= 0) return pick;
 
             // ── 3 周目:おすすめが 1 件も使えないときは、カタログから引く。
@@ -945,7 +969,7 @@ namespace SmartMediaPlatform.World.Udon
         /// (<see cref="SmartMediaPlatform.Recommendation.UdonModel.RecommendationScoringModel.TakeAsRandomPick"/>
         /// の写しです)。
         /// </summary>
-        private int PickRandomUsable(int count, bool avoidRecent)
+        private int PickRandomUsable(int count, bool avoidRecent, string genre)
         {
             int seen = 0;
             int chosen = -1;
@@ -955,12 +979,92 @@ namespace SmartMediaPlatform.World.Udon
                 int candidate = Recommendation.GetResultIndex(i);
                 if (!IsUsableRecommendation(candidate)) continue;
                 if (avoidRecent && WasPlayedRecently(candidate)) continue;
+                if (!IsBlankGenre(genre) && !SameGenre(Store.GetGenre(candidate), genre)) continue;
 
                 seen++;
                 if (seen <= 1 || Random.Range(0, seen) == 0) chosen = candidate;
             }
 
             return chosen;
+        }
+
+        [Tooltip("おすすめで次を選ぶとき、できるだけいまの曲と同じジャンルにする。"
+                 + "切ると、ジャンルを問わずおすすめの上位から選ぶ(いろいろ聴きたいとき)")]
+        public bool KeepGenre = true;
+
+        /// <summary>
+        /// カタログ全体から、同じジャンルの曲を 1 つ引く(さっき聴いた曲・いまの曲・再生予定は避ける)。
+        /// おすすめの上位に同じジャンルが無かったときに使います。
+        /// </summary>
+        private int PickSameGenreFromCatalog(string genre)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!IsUsableRecommendation(i)) continue;
+                if (WasPlayedRecently(i)) continue;
+                if (!SameGenre(Store.GetGenre(i), genre)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = i;
+            }
+
+            return chosen;
+        }
+
+        /// <summary>
+        /// 同じジャンルの曲のうち、<b>いちばん前に聴いた曲</b>を選ぶ(いまの曲・再生予定は避ける)。
+        /// 同じジャンルの曲が少なく、全部さっき聴いたときに使います。
+        /// </summary>
+        private int PickSameGenreLongestAgo(string genre)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int chosen = -1;
+            int chosenLastPlayed = int.MaxValue;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!IsUsableRecommendation(i)) continue;
+                if (!SameGenre(Store.GetGenre(i), genre)) continue;
+
+                int lastPlayed = LastPlayedAt(i);
+                if (lastPlayed < chosenLastPlayed)
+                {
+                    chosen = i;
+                    chosenLastPlayed = lastPlayed;
+                }
+            }
+
+            return chosen;
+        }
+
+        /// <summary>履歴でいちばん新しく聴いた位置。聴いていなければ -1(いちばん前扱い)。</summary>
+        private int LastPlayedAt(int catalogIndex)
+        {
+            for (int i = _historyCount - 1; i >= 0; i--)
+            {
+                if (_history[i] == catalogIndex) return i;
+            }
+            return -1;
+        }
+
+        private bool IsBlankGenre(string genre)
+        {
+            return genre == null || genre.Trim().Length == 0;
+        }
+
+        /// <summary>同じジャンルか(前後の空白・大文字小文字は無視)。</summary>
+        private bool SameGenre(string a, string b)
+        {
+            if (IsBlankGenre(a) || IsBlankGenre(b)) return false;
+            return a.Trim().ToLower() == b.Trim().ToLower();
         }
 
         /// <summary>

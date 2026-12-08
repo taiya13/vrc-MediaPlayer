@@ -1309,6 +1309,42 @@ public static class SimCrossfade
                   + attempted + " / " + buttons + ")");
 
         });
+
+        Sim.Scenario("[ジャンル] おすすめで次を選ぶとき、できるだけいまの曲と同じジャンルが続く", () =>
+        {
+            var w = Build(16, 60f, true, true);
+
+            // hiphop は 4 曲だけ、AOR が 12 曲。上位から等確率で引くと AOR が選ばれやすい並び。
+            for (int i = 0; i < 16; i++) w.Catalog.Genres[i] = i % 4 == 0 ? "hiphop" : "AOR";
+
+            Start(w);    // 曲 0(hiphop)
+            Check(RunUntil(w, () => FrontAudible(w), 10f), "鳴り始める");
+
+            int last = w.Session.CurrentIndex;
+            int changes = 0;
+            bool allHiphop = true;
+            for (int round = 0; round < 5; round++)
+            {
+                if (!RunUntil(w, () => w.Session.CurrentIndex != last, 80f)) break;
+                last = w.Session.CurrentIndex;
+                changes++;
+                if (w.Store.GetGenre(last) != "hiphop") allHiphop = false;
+            }
+
+            Equal(5, changes, "5 回、次の曲へ進む");
+            Check(allHiphop, "進んだ先はどれも hiphop(同じ曲が続くだけでなく、4 曲を回す)");
+
+            // 切ればジャンルを問わない。
+            w.Session.KeepGenre = false;
+            bool sawOther = false;
+            for (int round = 0; round < 6 && !sawOther; round++)
+            {
+                if (!RunUntil(w, () => w.Session.CurrentIndex != last, 80f)) break;
+                last = w.Session.CurrentIndex;
+                if (w.Store.GetGenre(last) != "hiphop") sawOther = true;
+            }
+            Check(sawOther, "KeepGenre を切ると、ほかのジャンルも流れる");
+        });
     }
 
     public static void Run()
