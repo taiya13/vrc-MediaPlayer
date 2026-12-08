@@ -70,7 +70,7 @@ namespace SmartMediaPlatform.World.EditorTools
                 var box = Undo.AddComponent<BoxCollider>(canvas.gameObject);
                 if (box == null) continue;
 
-                box.isTrigger = true;
+                box.isTrigger = UdonWorldUiKit.UseInteract;
                 box.size = new Vector3(rect.sizeDelta.x, rect.sizeDelta.y, 1f);
                 box.center = Vector3.zero;
                 added++;
@@ -288,8 +288,23 @@ namespace SmartMediaPlatform.World.EditorTools
                 if (button.GetComponent<UdonMediaControlButton>() == null) continue;
                 interact++;
             }
-            sb.AppendLine("     「使う」で押せる: " + interact + " / " + buttons + " 個"
-                          + (interact < buttons ? "  ← 要修復" : ""));
+            if (UdonWorldUiKit.UseInteract)
+            {
+                sb.AppendLine("     「使う」で押せる: " + interact + " / " + buttons + " 個"
+                              + (interact < buttons ? "  ← 要修復" : ""));
+            }
+            else
+            {
+                // レーザー式では「使う」の部品は要らない。残っているとレーザーをさえぎる。
+                int active = 0;
+                for (int i = 0; i < allButtons.Length; i++)
+                {
+                    var box = allButtons[i] != null ? allButtons[i].GetComponent<BoxCollider>() : null;
+                    if (box != null && box.enabled && allButtons[i].GetComponent<UdonMediaControlButton>() != null) active++;
+                }
+                sb.AppendLine("     古い「使う」の当たり判定: " + active + " 個"
+                              + (active > 0 ? "  ← 「操作 UI の配線を繋ぎ直す」で止めます(レーザーをさえぎるため)" : "(レーザー式)"));
+            }
 
             // 5. 同期(Phase5-4)
             InspectSync(panel, sb);
@@ -443,8 +458,13 @@ namespace SmartMediaPlatform.World.EditorTools
             int synced = 0;
             int relabelled = 0;
 
+            int converted = 0;
+
             for (int i = 0; i < panels.Length; i++)
             {
+                // レーザー式(既定)なら、古い「使う」の部品を止めてから繋ぎ直す。
+                if (!UdonWorldUiKit.UseInteract) converted += ConvertToLaser(panels[i]);
+
                 rewired += Rewire(panels[i]);
                 relabelled += Relabel(panels[i]);
                 synced += SyncPanel(panels[i]);
@@ -461,6 +481,9 @@ namespace SmartMediaPlatform.World.EditorTools
                 + (uiShapes > 0
                     ? "Canvas に VRC_UiShape を " + uiShapes + " 個 足しました"
                       + "(これが無いと実機でつまみ・音量・検索欄が反応しないことがあります)。\n"
+                    : "")
+                + (converted > 0
+                    ? "古い「使う」の部品を " + converted + " 個 止めました(レーザーで操作する形にしました)。\n"
                     : "")
                 + "ボタンを " + rewired + " 個 繋ぎ直しました。\n"
                 + "  uGUI(onClick)   : " + UdonWorldUiKit.BindCount + " 個\n"
@@ -501,9 +524,10 @@ namespace SmartMediaPlatform.World.EditorTools
                 ClearUdonListeners(button);
                 UdonWorldUiKit.Bind(button, target, eventName);
 
-                // 実機の本命はこちら。すでに付いているなら足さない。
-                if (button.GetComponent<BoxCollider>() == null
-                    || button.GetComponent<UdonMediaControlButton>() == null)
+                // 「使う」式で組むときだけ。すでに付いているなら足さない。
+                if (UdonWorldUiKit.UseInteract
+                    && (button.GetComponent<BoxCollider>() == null
+                        || button.GetComponent<UdonMediaControlButton>() == null))
                 {
                     RemoveInteract(button);
                     UdonWorldUiKit.AddInteract(button, target, eventName, caption);
@@ -554,6 +578,79 @@ namespace SmartMediaPlatform.World.EditorTools
             if (string.IsNullOrEmpty(label)) return false;
 
             return label == "Library" || label == "Queue" || label == "Related" || label == "関連";
+        }
+
+        /// <summary>
+        /// <b>置いてあるパネルを、レーザーで操作する形にする。</b>2026-12-08。
+        /// 作り直さずに済むよう、消さずに<b>止めます</b>(Prefab から置いた物の中身は、消すより止めるほうが確実なため)。
+        /// <list type="bullet">
+        /// <item>ボタンに付いた「使う」の当たり判定 …… 当たり判定を切る</item>
+        /// <item>入力欄・シートの隙間の当たり、バーの区画 …… その物ごと隠す</item>
+        /// <item>Canvas の当たり判定 …… すり抜けない形にする(UI ポインターが拾うため)</item>
+        /// <item>「…」のシートの地 …… ポインターを受け止める(隙間から奥の一覧へ抜けないように)</item>
+        /// </list>
+        /// </summary>
+        /// <returns>止めた数。</returns>
+        private static int ConvertToLaser(UdonMediaPanel panel)
+        {
+            int changed = 0;
+
+            foreach (var relay in panel.GetComponentsInChildren<UdonMediaControlButton>(true))
+            {
+                if (relay == null) continue;
+
+                if (relay.GetComponent<Button>() != null)
+                {
+                    var box = relay.GetComponent<BoxCollider>();
+                    if (box != null && box.enabled)
+                    {
+                        Undo.RecordObject(box, "レーザー式にする");
+                        box.enabled = false;
+                        changed++;
+                    }
+                }
+                else if (relay.gameObject.activeSelf)
+                {
+                    Undo.RecordObject(relay.gameObject, "レーザー式にする");
+                    relay.gameObject.SetActive(false);
+                    changed++;
+                }
+            }
+
+            foreach (var strip in panel.GetComponentsInChildren<SmartMediaPlatform.World.Udon.UI.UdonValueStrip>(true))
+            {
+                if (strip == null || !strip.gameObject.activeSelf) continue;
+
+                Undo.RecordObject(strip.gameObject, "レーザー式にする");
+                strip.gameObject.SetActive(false);
+                changed++;
+            }
+
+            foreach (var canvas in panel.GetComponentsInChildren<Canvas>(true))
+            {
+                if (canvas == null || canvas.renderMode != RenderMode.WorldSpace) continue;
+
+                var box = canvas.GetComponent<BoxCollider>();
+                if (box == null || !box.isTrigger) continue;
+
+                Undo.RecordObject(box, "レーザー式にする");
+                box.isTrigger = false;
+            }
+
+            foreach (var t in panel.GetComponentsInChildren<Transform>(true))
+            {
+                if (t == null || t.name != "MoreSheet") continue;
+
+                Transform back = t.Find("Back");
+                var image = back != null ? back.GetComponent<Image>() : null;
+                if (image == null || image.raycastTarget) continue;
+
+                Undo.RecordObject(image, "レーザー式にする");
+                image.raycastTarget = true;
+            }
+
+            PrefabUtility.RecordPrefabInstancePropertyModifications(panel);
+            return changed;
         }
 
         /// <summary>「使う」の部品を一度外す。半端に付いている状態から作り直すため。</summary>

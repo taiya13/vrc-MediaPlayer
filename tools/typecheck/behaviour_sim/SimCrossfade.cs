@@ -1283,19 +1283,12 @@ public static class SimCrossfade
             }
         });
 
-        Sim.Scenario("[レーザー試し] 「使う」の当たり判定を付けずに組め、ボタンは UI で押せるようにつながっている", () =>
+        Sim.Scenario("[レーザー式] 壁パネルは「使う」の当たり判定を付けずに組まれ、ボタンは UI で押せるようにつながっている", () =>
         {
             var root = new GameObject("LaserPanel");
             SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.ResetCounters();
-            SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.UseInteract = false;
-            try
-            {
-                SmartMediaPlatform.World.EditorTools.UdonMediaPanelBuilder.BuildWallPanel(root, "Panel");
-            }
-            finally
-            {
-                SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.UseInteract = true;
-            }
+            Check(!SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.UseInteract, "ふだんの組み立てはレーザー式");
+            SmartMediaPlatform.World.EditorTools.UdonMediaPanelBuilder.BuildWallPanel(root, "Panel");
 
             Equal(0, CollectAll<UdonMediaControlButton>(root).Count, "「使う」の部品が 1 つも無い");
             Equal(0, CollectAll<SmartMediaPlatform.World.Udon.UI.UdonValueStrip>(root).Count, "バーの区画も無い(つまみで動かす)");
@@ -1315,7 +1308,6 @@ public static class SimCrossfade
             Check(attempted >= buttons, "どのボタンにも UI で押したときの行き先をつなぎに行っている("
                   + attempted + " / " + buttons + ")");
 
-            Check(SmartMediaPlatform.World.EditorTools.UdonWorldUiKit.UseInteract, "組み立てのあと、ふだんの形に戻っている");
         });
     }
 

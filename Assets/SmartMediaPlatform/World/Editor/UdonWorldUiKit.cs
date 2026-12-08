@@ -763,9 +763,13 @@ namespace SmartMediaPlatform.World.EditorTools
         /// <item>Canvas の当たり判定が「すり抜ける」(trigger)型で、UI ポインターに拾われていなかった</item>
         /// </list>
         /// があるので、試し用のパネルでは両方を外します(<see cref="WorldCanvas"/> も参照)。
-        /// 組み立てる間だけ切り替え、終わったら必ず true に戻してください。
+        ///
+        /// <b>2026-12-08 から既定は false(レーザー式)です。</b>本当の原因は Canvas に VRC Ui Shape が
+        /// 付いていなかったことで(<see cref="UiShapeType"/>)、付けたら実機の VR・デスクトップ・スマホで
+        /// ボタン・つまみ・入力欄が全部動きました。「使う」の当たり判定は要らなくなりました。
+        /// 「使う」式に戻したいときだけ、組み立てる間 true にしてください。
         /// </summary>
-        public static bool UseInteract = true;
+        public static bool UseInteract = false;
 
         /// <summary>「使う」が届く距離(m)。</summary>
         public const float InteractDistance = 5f;
