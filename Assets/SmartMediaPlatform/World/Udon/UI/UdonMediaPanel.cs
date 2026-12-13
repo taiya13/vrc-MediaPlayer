@@ -147,10 +147,15 @@ namespace SmartMediaPlatform.World.Udon.UI
                 if (Transport.Session == null) Transport.Session = Session;
 
                 // 「…」の中身も、判断を持っている所へ繋ぐ(Phase7-9)。
-                if (Transport.Options != null && Transport.Options.Session == null)
+                if (Transport.Options != null)
                 {
-                    Transport.Options.Session = Session;
-                    if (Session != null) Session.Options = Transport.Options;
+                    if (Transport.Options.Session == null) Transport.Options.Session = Session;
+
+                    // ── 本体が見る「…」は、<b>最初につながった 1 つだけ</b>(2026-12-13)。
+                    //    以前は後からつながったパネルが上書きしていたので、パネルを 2 枚以上置くと
+                    //    「本体が見ていないパネル」で積んだ URL が、一覧には出るのに流れませんでした。
+                    //    ほかのパネルの「…」は、予定・繰り返し・おやすみをこの 1 つに預けます。
+                    if (Session != null && Session.Options == null) Session.Options = Transport.Options;
                 }
                 // URL の結果は、パネルの状態の行にも出す。
                 if (Transport.Options != null && Transport.Options.Panel == null)
@@ -179,7 +184,12 @@ namespace SmartMediaPlatform.World.Udon.UI
                     if (list.Store == null) list.Store = Store;
 
                     // 再生予定の一覧は、あとで流す URL も先頭に出す。
-                    if (list.Options == null && Transport != null) list.Options = Transport.Options;
+                    //    どのパネルでも、本体が見ている 1 つを出す(パネルごとに別の予定を見せない)。
+                    if (list.Options == null)
+                    {
+                        if (Session != null && Session.Options != null) list.Options = Session.Options;
+                        else if (Transport != null) list.Options = Transport.Options;
+                    }
 
                     // 好み(お気に入り・履歴)は Session が持っている所から借りる。
                     // パネルは何枚でも置けるので、各自が別々に持つと食い違います。

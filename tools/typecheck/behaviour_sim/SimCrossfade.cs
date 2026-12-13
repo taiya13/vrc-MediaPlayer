@@ -687,6 +687,74 @@ public static class SimCrossfade
 
     static void RunUrlScenarios()
     {
+        Sim.Scenario("[URL・パネル 2 枚] 本体が見ていないパネルの「…」で積んだ URL も、次に流れる", () =>
+        {
+            var w = Build(6, 40f, true, true);
+
+            // 2 枚目のパネルの「…」。本体(Session.Options)は 1 枚目を見たまま。
+            var second = Make<UdonPlayerOptions>("Options2");
+            second.Session = w.Session;
+            second.UrlField = new GameObject("UrlField2").AddComponent<VRC.SDK3.Components.VRCUrlInputField>();
+
+            Start(w);
+            Check(RunUntil(w, () => FrontAudible(w), 10f), "曲 0 が鳴り始める");
+
+            w.Media["https://example.com/second-panel"] = new SimMedia { Duration = 60f };
+            second.UrlField.SimText = "https://example.com/second-panel";
+            second.EnqueueUrl();
+
+            Equal(1, w.Options.ExternalCount, "積んだ先は本体が見ている「…」");
+            Check(second.Shared() == w.Options, "2 枚目の「…」は 1 枚目に預ける");
+
+            second.EnqueueUrl();
+            Equal(1, w.Options.ExternalCount, "同じ URL は 2 枚目からでも二重に積まない");
+
+            Check(RunUntil(w, () => FrontUrl(w) == "https://example.com/second-panel" && FrontAudible(w), 60f),
+                  "曲が終わると、2 枚目で積んだ URL が流れる");
+            Equal(0, w.Options.ExternalCount, "流したので予定から外れる");
+
+            // 2 枚目から直接流しても、本体が「いま流している URL」を知っている(同期で配るため)。
+            w.Media["https://example.com/direct"] = new SimMedia { Duration = 60f };
+            second.UrlField.SimText = "https://example.com/direct";
+            second.PlayUrl();
+            Check(w.Options.CurrentUrl != null && w.Options.CurrentUrl.Get() == "https://example.com/direct",
+                  "2 枚目で流した URL も、本体が見ている「…」が覚えている");
+
+            // 繰り返し・おやすみも 1 か所。
+            second.CycleRepeat();
+            Equal(UdonPlayerOptions.RepeatOne, w.Options.RepeatMode, "2 枚目で変えた繰り返しが本体側に入る");
+            Equal(UdonPlayerSession.EndBehaviourRepeatOne, w.Session.EndBehaviour, "Session にも届く");
+            for (int i = 0; i < 5; i++) second.CycleSleep();
+            Check(w.Options.WillStopAfterTrack(), "2 枚目で「この曲で」にしたおやすみを、本体が聞ける");
+        });
+
+        Sim.Scenario("[URL・パネル 2 枚] 本体が見る「…」は最初につながったパネルで、どのパネルの一覧も同じ予定を見る", () =>
+        {
+            var w = Build(4, 60f, true, false);
+
+            var panels = new SmartMediaPlatform.World.Udon.UI.UdonMediaPanel[2];
+            var options = new UdonPlayerOptions[2];
+            var lists = new SmartMediaPlatform.World.Udon.UI.UdonMediaListView[2];
+            for (int i = 0; i < 2; i++)
+            {
+                panels[i] = Make<SmartMediaPlatform.World.Udon.UI.UdonMediaPanel>("Panel" + i);
+                panels[i].Session = w.Session;
+                panels[i].Transport = Make<SmartMediaPlatform.World.Udon.UI.UdonTransportView>("Transport" + i);
+                options[i] = Make<UdonPlayerOptions>("Options" + i);
+                panels[i].Transport.Options = options[i];
+                lists[i] = Make<SmartMediaPlatform.World.Udon.UI.UdonMediaListView>("List" + i);
+                panels[i].Lists = new[] { lists[i] };
+            }
+
+            panels[0].EnsureBound();
+            panels[1].EnsureBound();
+
+            Check(w.Session.Options == options[0], "後からつながったパネルが上書きしない");
+            Check(options[1].Session == w.Session, "2 枚目の「…」も本体を知っている");
+            Check(lists[0].Options == options[0] && lists[1].Options == options[0],
+                  "どちらの一覧も、本体が見ている予定を出す");
+        });
+
         Sim.Scenario("[URL] URL を流している間も「いまの曲」があり、バーの位置が進み、一時停止と再開が効く", () =>
         {
             var w = Build(6, 120f, true, true);
