@@ -23,17 +23,26 @@ namespace SmartMediaPlatform.World.UdonModel.Tests
         }
 
         [Test]
-        public void 続いている途中はさいころで決める()
+        public void 戻ったばかりなら寄り道しない()
         {
-            Assert.IsTrue(Model.WantHomeArtist(1, 59, 60));
-            Assert.IsFalse(Model.WantHomeArtist(1, 60, 60));
-            Assert.IsTrue(Model.WantHomeArtist(2, 0, 60));
+            // 1 曲だけで寄り道すると、アーティストが 2 組のジャンルでは交互に聞こえる。
+            Assert.IsTrue(Model.WantHomeArtist(1, 99, 0));
+            Assert.IsTrue(Model.WantHomeArtist(ArtistFlowModel.MinHomeRun - 1, 99, 0));
         }
 
         [Test]
-        public void 割合0なら続けず100なら上限まで続ける()
+        public void 続いている途中はさいころで決める()
         {
-            Assert.IsFalse(Model.WantHomeArtist(1, 0, 0));
+            int run = ArtistFlowModel.MinHomeRun;
+            Assert.IsTrue(Model.WantHomeArtist(run, 59, 60));
+            Assert.IsFalse(Model.WantHomeArtist(run, 60, 60));
+            Assert.IsTrue(Model.WantHomeArtist(run, 0, 60));
+        }
+
+        [Test]
+        public void 割合0なら最低限だけ続け100なら上限まで続ける()
+        {
+            Assert.IsFalse(Model.WantHomeArtist(ArtistFlowModel.MinHomeRun, 0, 0));
             Assert.IsTrue(Model.WantHomeArtist(1, 99, 100));
             Assert.IsTrue(Model.WantHomeArtist(ArtistFlowModel.MaxHomeRun - 1, 99, 100));
         }

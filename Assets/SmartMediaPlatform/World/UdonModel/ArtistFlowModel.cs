@@ -7,15 +7,19 @@ namespace SmartMediaPlatform.World.UdonModel
     /// 人が曲を選ぶと、その曲のアーティストが「元のアーティスト」になります。
     /// <list type="bullet">
     /// <item>ほかのアーティストへ寄り道したら、次は元のアーティストへ戻る</item>
-    /// <item>元のアーティストが続いているときは、ときどき寄り道する</item>
+    /// <item>戻ったら、最低 <see cref="MinHomeRun"/> 曲は続ける(すぐ寄り道すると交互に聞こえる)</item>
+    /// <item>そのあとは、ときどき寄り道する</item>
     /// <item>続きすぎたら(<see cref="MaxHomeRun"/> 曲)、いったん寄り道する</item>
     /// </list>
     /// 元のアーティストの曲を聴き尽くしたときに、ほかへ移るのは呼び出し側の仕事です。
     /// </summary>
     public sealed class ArtistFlowModel
     {
+        /// <summary>元のアーティストに戻ったら、この曲数までは寄り道しない。</summary>
+        public const int MinHomeRun = 2;
+
         /// <summary>元のアーティストが、この曲数続いたら寄り道する。</summary>
-        public const int MaxHomeRun = 3;
+        public const int MaxHomeRun = 4;
 
         /// <summary>
         /// 次は元のアーティストの曲を狙うか。
@@ -26,7 +30,8 @@ namespace SmartMediaPlatform.World.UdonModel
         public bool WantHomeArtist(int homeRun, int roll, int homePercent)
         {
             // 寄り道した(いまの曲が元のアーティストではない)なら、戻る。
-            if (homeRun <= 0) return true;
+            // 戻ったばかりなら、もう少し続ける(2026-12-13 実機で「交互になる」と報告)。
+            if (homeRun < MinHomeRun) return true;
 
             // 続きすぎたら、いったんほかへ。同じアーティストばかりにしないため。
             if (homeRun >= MaxHomeRun) return false;

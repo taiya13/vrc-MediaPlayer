@@ -1378,11 +1378,14 @@ public static class SimCrossfade
 
         });
 
-        Sim.Scenario("[元のアーティスト] ほかのアーティストを挟みつつ、選んだ曲のアーティストへ戻ってくる", () =>
+        Sim.Scenario("[元のアーティスト] ほかのアーティストを挟みつつ、選んだ曲のアーティストへ戻ってくる(本物の乱数で 5 通り)", () =>
         {
+          for (int seed = 1; seed <= 5; seed++)
+          {
             // 24 曲、歌手0〜歌手2 が 8 曲ずつ(Build の決まり:i % 3)。ジャンルは全部同じ。
             var w = Build(24, 40f, true, true);
             w.Session.RecentSkipDepth = 4;       // 元のアーティストを聴き尽くさないように
+            UnityEngine.Random.SimRng = new System.Random(seed);
 
             Start(w);    // 曲 0(歌手0)を人が選んだ
             Check(RunUntil(w, () => FrontAudible(w), 10f), "鳴り始める");
@@ -1392,6 +1395,7 @@ public static class SimCrossfade
             int home = 0, other = 0, run = 1, longestRun = 1;
             bool returned = true;
             bool prevHome = true;
+            bool singleReturn = false;
             for (int round = 0; round < 24; round++)
             {
                 if (!RunUntil(w, () => w.Session.CurrentIndex != last, 60f)) break;
@@ -1399,12 +1403,14 @@ public static class SimCrossfade
                 bool isHome = w.Store.GetArtist(last) == "歌手0";
                 artists += " " + w.Store.GetArtist(last);
 
+                if (!isHome && prevHome && run < 2) singleReturn = true;   // 1 曲だけで寄り道しない
                 if (isHome) { home++; run = prevHome ? run + 1 : 1; }
                 else { other++; run = 0; }
                 if (run > longestRun) longestRun = run;
                 if (!prevHome && !isHome) returned = false;
                 prevHome = isHome;
             }
+            UnityEngine.Random.SimRng = null;
 
             Equal(24, home + other, "24 回、次の曲へ進む");
             Check(home > other, "選んだ曲のアーティストが多め(" + home + " : " + other + ")  " + artists);
@@ -1412,7 +1418,9 @@ public static class SimCrossfade
             Check(returned, "寄り道したら、次は元のアーティストへ戻る  " + artists);
             Check(longestRun <= UdonPlayerSession.MaxHomeRun, "同じアーティストは " + UdonPlayerSession.MaxHomeRun
                   + " 曲までしか続かない(最長 " + longestRun + ")");
+            Check(!singleReturn, "戻ったら 2 曲は続ける(交互にならない)  " + artists);
             Equal("歌手0", w.Session.HomeArtist, "元のアーティストは変わらない");
+          }
         });
 
         Sim.Scenario("[元のアーティスト] 聴き尽くしたらほかへ移り、人が曲を選べば選び直す", () =>

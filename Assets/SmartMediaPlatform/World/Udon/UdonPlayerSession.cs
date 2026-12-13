@@ -1007,10 +1007,10 @@ namespace SmartMediaPlatform.World.Udon
                  + "ほかのアーティストを挟みつつ、元のアーティストへ戻ってくる")]
         public bool PreferSameArtist = true;
 
-        [Tooltip("元のアーティストが続いているとき、もう 1 曲続ける割合(%)。"
-                 + "寄り道したあとは必ず戻り、3 曲続いたら必ず 1 回寄り道する")]
+        [Tooltip("元のアーティストが 2 曲続いたあと、もう 1 曲続ける割合(%)。"
+                 + "寄り道したあとは必ず戻って 2 曲は続け、4 曲続いたら必ず 1 回寄り道する")]
         [Range(0, 100)]
-        public int SameArtistPercent = 60;
+        public int SameArtistPercent = 50;
 
         // 人が曲を選んだときのアーティスト。空なら、次に選ぶときにいまの曲のアーティストにする。
         private string _homeArtist = "";
@@ -1057,9 +1057,14 @@ namespace SmartMediaPlatform.World.Udon
         }
 
         /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.MinHomeRun"/> の写し。
+        /// </summary>
+        public const int MinHomeRun = 2;
+
+        /// <summary>
         /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.MaxHomeRun"/> の写し。
         /// </summary>
-        public const int MaxHomeRun = 3;
+        public const int MaxHomeRun = 4;
 
         /// <summary>
         /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.WantHomeArtist"/> の写し。
@@ -1067,7 +1072,8 @@ namespace SmartMediaPlatform.World.Udon
         public bool WantHomeArtist(int homeRun, int roll, int homePercent)
         {
             // 寄り道した(いまの曲が元のアーティストではない)なら、戻る。
-            if (homeRun <= 0) return true;
+            // 戻ったばかりなら、もう少し続ける(2026-12-13 実機で「交互になる」と報告)。
+            if (homeRun < MinHomeRun) return true;
 
             // 続きすぎたら、いったんほかへ。同じアーティストばかりにしないため。
             if (homeRun >= MaxHomeRun) return false;

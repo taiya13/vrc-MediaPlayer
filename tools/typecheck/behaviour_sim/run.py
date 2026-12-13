@@ -153,6 +153,13 @@ def live_unity():
         "        public static GameObject CreatePrimitive(PrimitiveType type) { return new GameObject(type.ToString()); }",
         "        public static GameObject CreatePrimitive(PrimitiveType type)"
         " { var go = new GameObject(type.ToString()); go.AddComponent<Renderer>(); go.AddComponent<BoxCollider>(); return go; }", w)
+
+    # 乱数は、ふだんは 0 を返す(結果を決まった形にする)。
+    # 場面が SimRng を入れたときだけ本物の乱数にする(さいころで振る舞いが変わる所の確認用)。
+    text = replace_once(text,
+        "        public static int Range(int min, int max) { return 0; }\n",
+        "        public static System.Random SimRng;\n"
+        "        public static int Range(int min, int max) { return SimRng == null || max <= min ? 0 : SimRng.Next(min, max); }\n", w)
     return text
 
 
