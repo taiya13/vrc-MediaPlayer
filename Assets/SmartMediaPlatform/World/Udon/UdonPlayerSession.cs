@@ -457,6 +457,9 @@ namespace SmartMediaPlatform.World.Udon
             }
 
             _consecutiveErrors = 0;
+
+            // 人が選んだ曲のアーティストを、次に選ぶときの「元のアーティスト」にし直す。
+            _homeArtist = "";
             return MoveTo(catalogIndex);
         }
 
@@ -912,6 +915,16 @@ namespace SmartMediaPlatform.World.Udon
                 seedId, _queueCount + RecentSkipDepth + 8, _queue, _queueCount);
             if (count <= 0) return -1;
 
+            // ── 元のアーティストを優先する(2026-12-13)。
+            //    ほかのアーティストへ寄り道しても、元のアーティストへ戻ってくる。
+            //    元のアーティストを聴き尽くしたら、ほかへ移ってそこを新しい「元」にする。
+            //    選べなかったときは、下の今までの選び方に任せます。
+            if (PreferSameArtist)
+            {
+                int flow = PickWithArtistFlow(count, seed);
+                if (flow >= 0) return flow;
+            }
+
             // ── 0 周目:<b>できるだけ、いまの曲と同じジャンル</b>から選ぶ(2026-12-08)。
             //
             //    上位から等確率で引くだけだと、同じジャンルの曲が少ないカタログでは
@@ -983,6 +996,156 @@ namespace SmartMediaPlatform.World.Udon
 
                 seen++;
                 if (seen <= 1 || Random.Range(0, seen) == 0) chosen = candidate;
+            }
+
+            return chosen;
+        }
+
+        // ───────── 元のアーティストへ戻る(2026-12-13)─────────
+
+        [Tooltip("おすすめで次を選ぶとき、人が選んだ曲のアーティストを優先する。"
+                 + "ほかのアーティストを挟みつつ、元のアーティストへ戻ってくる")]
+        public bool PreferSameArtist = true;
+
+        [Tooltip("元のアーティストが続いているとき、もう 1 曲続ける割合(%)。"
+                 + "寄り道したあとは必ず戻り、3 曲続いたら必ず 1 回寄り道する")]
+        [Range(0, 100)]
+        public int SameArtistPercent = 60;
+
+        // 人が曲を選んだときのアーティスト。空なら、次に選ぶときにいまの曲のアーティストにする。
+        private string _homeArtist = "";
+
+        /// <summary>いま優先している「元のアーティスト」。無ければ空。</summary>
+        public string HomeArtist
+        {
+            get { return _homeArtist == null ? "" : _homeArtist; }
+        }
+
+        /// <summary>
+        /// 元のアーティストを優先して 1 曲選ぶ。選べなければ -1(今までの選び方に任せる)。
+        /// </summary>
+        private int PickWithArtistFlow(int count, int seed)
+        {
+            if (Store == null) return -1;
+
+            if (!IsScoped(_homeArtist))
+            {
+                string seedArtist = Store.GetArtist(seed);
+                _homeArtist = seedArtist == null ? "" : seedArtist;
+            }
+
+            // アーティストが分からない曲なら、今までどおり。
+            if (!IsScoped(_homeArtist)) return -1;
+
+            string genre = KeepGenre ? Store.GetGenre(seed) : "";
+
+            int home = PickHomeArtistSong(genre);
+            if (home < 0)
+            {
+                // 元のアーティストを聴き尽くした。ほかへ移り、移った先を新しい「元」にする。
+                int moved = PickOtherArtistSong(count, genre);
+                if (moved >= 0) _homeArtist = Store.GetArtist(moved);
+                return moved;
+            }
+
+            bool wantHome = WantHomeArtist(HomeArtistRun(seed), Random.Range(0, 100), SameArtistPercent);
+            if (wantHome) return home;
+
+            // 寄り道する。ほかのアーティストが見つからなければ、元のアーティストのまま。
+            int other = PickOtherArtistSong(count, genre);
+            return other >= 0 ? other : home;
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.MaxHomeRun"/> の写し。
+        /// </summary>
+        public const int MaxHomeRun = 3;
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.WantHomeArtist"/> の写し。
+        /// </summary>
+        public bool WantHomeArtist(int homeRun, int roll, int homePercent)
+        {
+            // 寄り道した(いまの曲が元のアーティストではない)なら、戻る。
+            if (homeRun <= 0) return true;
+
+            // 続きすぎたら、いったんほかへ。同じアーティストばかりにしないため。
+            if (homeRun >= MaxHomeRun) return false;
+
+            return roll < homePercent;
+        }
+
+        /// <summary>いまの曲までで、元のアーティストが何曲続いているか(いまの曲が違えば 0)。</summary>
+        private int HomeArtistRun(int seed)
+        {
+            if (!InArtistScope(Store.GetArtist(seed), _homeArtist)) return 0;
+
+            int run = 1;
+
+            // いまの曲は履歴に入っていない。URL を流している間は、種が履歴のいちばん後ろ。
+            int from = _currentIndex >= 0 ? _historyCount - 1 : _historyCount - 2;
+            for (int i = from; i >= 0 && run < MaxHomeRun; i--)
+            {
+                if (!InArtistScope(Store.GetArtist(_history[i]), _homeArtist)) break;
+                run++;
+            }
+            return run;
+        }
+
+        /// <summary>
+        /// 元のアーティストの曲を 1 つ引く(さっき聴いた曲・いまの曲・再生予定は避ける)。
+        /// ジャンルをそろえる設定なら、同じジャンルの曲だけ。無ければ「聴き尽くした」扱い。
+        /// </summary>
+        private int PickHomeArtistSong(string genre)
+        {
+            return PickCatalogByArtist(genre, true);
+        }
+
+        /// <summary>
+        /// 元のアーティスト以外の曲を 1 つ引く。おすすめの上位を先に見て、無ければカタログ全体から。
+        /// </summary>
+        private int PickOtherArtistSong(int count, string genre)
+        {
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < count; i++)
+            {
+                int candidate = Recommendation.GetResultIndex(i);
+                if (!IsUsableRecommendation(candidate)) continue;
+                if (WasPlayedRecently(candidate)) continue;
+                if (InArtistScope(Store.GetArtist(candidate), _homeArtist)) continue;
+                if (!IsBlankGenre(genre) && !SameGenre(Store.GetGenre(candidate), genre)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = candidate;
+            }
+            if (chosen >= 0) return chosen;
+
+            return PickCatalogByArtist(genre, false);
+        }
+
+        /// <summary>
+        /// カタログから 1 曲引く。<paramref name="home"/> なら元のアーティストの曲、違えばそれ以外。
+        /// <paramref name="genre"/> が空ならジャンルを問わない。
+        /// </summary>
+        private int PickCatalogByArtist(string genre, bool home)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!IsUsableRecommendation(i)) continue;
+                if (WasPlayedRecently(i)) continue;
+                if (InArtistScope(Store.GetArtist(i), _homeArtist) != home) continue;
+                if (!IsBlankGenre(genre) && !SameGenre(Store.GetGenre(i), genre)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = i;
             }
 
             return chosen;
