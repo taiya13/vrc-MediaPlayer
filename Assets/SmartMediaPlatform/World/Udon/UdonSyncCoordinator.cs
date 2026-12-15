@@ -322,6 +322,9 @@ namespace SmartMediaPlatform.World.Udon
             if (!Enabled || Session == null) return;
             if (!IsOwner()) return;
 
+            // 書き換える前の「いまの位置のはず」(持ち主の動画が失敗しているときに使う)。
+            int expectedBefore = ExpectedPositionMs();
+
             _queue = Session.SnapshotQueue();
             _playing = Session.IsPlaying;
 
@@ -352,8 +355,18 @@ namespace SmartMediaPlatform.World.Udon
             else
             {
                 UdonVideoBackend active = ActiveBackend();
-                float seconds = active != null ? active.GetTime() : 0f;
-                _basePositionMs = seconds > 0f ? (int)(seconds * 1000f) : 0;
+                if (active == null || active.HasError)
+                {
+                    // ── 持ち主の手元で動画が失敗している(2026-12-15)。
+                    //    動画の位置は 0 のままなので、それを配ると一時停止のたびに
+                    //    <b>全員が曲の頭へ戻されます</b>。同期の時計で数えていた位置を使います。
+                    _basePositionMs = expectedBefore;
+                }
+                else
+                {
+                    float seconds = active.GetTime();
+                    _basePositionMs = seconds > 0f ? (int)(seconds * 1000f) : 0;
+                }
             }
 
             _baseServerTime = Networking.GetServerTimeInMilliseconds();
@@ -479,8 +492,53 @@ namespace SmartMediaPlatform.World.Udon
             _nextCheck = Time.time + CheckInterval;
 
             AnchorWhenPlaybackStarts();
+            AnchorWhenOwnerHolding();
+            TakeOverFailedSong();
             WatchOwnerChanges();
             CorrectDrift();
+        }
+
+        /// <summary>
+        /// <b>持ち主の手元で動画が失敗し、曲の長さぶん待っている。</b>2026-12-15。
+        /// 持ち主の動画は鳴らないので、「鳴り始めたら基準を置く」が起きません。
+        /// 失敗が分かった今を曲の頭として基準を置きます(ほかの人の読み込みが終わる頃とほぼ同じ)。
+        /// 置かないと、ほかの人は「選んだ瞬間から数えた位置」へ合わされ、頭の数秒が飛びます。
+        /// </summary>
+        private void AnchorWhenOwnerHolding()
+        {
+            if (_anchored) return;
+            if (Session == null || !IsOwner()) return;
+            if (!Session.IsHolding) return;
+
+            _anchored = true;
+            _basePositionMs = 0;
+            _baseServerTime = Networking.GetServerTimeInMilliseconds();
+            _playing = Session.IsPlaying;
+            _revision++;
+
+            RequestSerialization();
+
+            if (LogSync) Debug.Log("[UdonSyncCoordinator] 持ち主の手元で再生できないので、今を曲の頭にしました。", gameObject);
+        }
+
+        /// <summary>
+        /// <b>持ち主を引き継いだら、いまの曲の動画が手元で失敗していた。</b>2026-12-15。
+        /// 失敗したときは持ち主ではなかったので、曲を待つ仕組みが始まっていません。
+        /// このままだと<b>誰も次へ進めない</b>ので、ここで失敗を知らせ直します
+        /// (カタログの曲なら曲の長さぶん待ち、URL なら今までどおり飛ばす)。
+        /// </summary>
+        private void TakeOverFailedSong()
+        {
+            if (Session == null || !IsOwner()) return;
+            if (!Session.AutoAdvance) return;
+            if (!Session.IsPlaying || !Session.HasCurrent) return;
+            if (Session.IsHolding) return;
+
+            UdonVideoBackend active = ActiveBackend();
+            if (active == null || !active.HasError || active.IsLoading) return;
+            if (active.LoadedKey != Session.CurrentKey) return;
+
+            Session.NotifyError();
         }
 
         /// <summary>

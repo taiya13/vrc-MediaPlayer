@@ -351,6 +351,7 @@ namespace SmartMediaPlatform.World.Udon
             if (!HasCurrent) return false;
 
             _isPlaying = false;
+            _holding = false;
 
             // 混ぜている最中に止められたら、混ぜるのもやめる。
             if (Crossfade != null) Crossfade.CancelFade();
@@ -641,6 +642,9 @@ namespace SmartMediaPlatform.World.Udon
         {
             _consecutiveErrors = 0;
 
+            // 実際に鳴ったので、待つのをやめる(あとは動画の終わりで進む)。
+            _holding = false;
+
             // ── 実際に鳴り始めたときだけ履歴に積む(Phase7-8)。
             //
             //    <b>「読み込みを頼んだ」ではなく「鳴った」で数えます。</b>
@@ -759,6 +763,12 @@ namespace SmartMediaPlatform.World.Udon
             if (!AutoAdvance) return;
             EnsureInitialized();
 
+            // ── 持ち主の手元で失敗しても、曲を飛ばさずに曲の長さぶん待つ(2026-12-15)。
+            //    YouTube に止められるかは人によって違うので、ほかの人は聞けているかもしれない。
+            //    待っている間、持ち主の手元では BGM が流れます(UdonFallbackAudio)。
+            //    続けて失敗しても、曲の長さぶん待ってから進むので、読み込みが空回りしません。
+            if (BeginHold()) return;
+
             _consecutiveErrors++;
 
             if (MaxConsecutiveErrors > 0 && _consecutiveErrors > MaxConsecutiveErrors)
@@ -780,6 +790,109 @@ namespace SmartMediaPlatform.World.Udon
 
             _isPlaying = false;
             _exhausted = true;
+        }
+
+        // ───────── 失敗した曲を待つ(2026-12-15)─────────
+
+        [Tooltip("持ち主の手元で動画が再生できなかったとき、曲を飛ばさずに曲の長さぶん待つ。"
+                 + "ほかの人の手元では流れているかもしれないため。URL と長さの分からない曲は今までどおり飛ばす")]
+        public bool HoldFailedSongs = true;
+
+        private bool _holding;
+        private int _holdIndex = -1;
+        private float _holdElapsed;
+        private float _holdLastTick;
+        private bool _holdTickScheduled;
+
+        /// <summary>失敗した曲を、飛ばさずに待っているところか。</summary>
+        public bool IsHolding
+        {
+            get { return _holding && _holdIndex == _currentIndex && !IsExternal; }
+        }
+
+        /// <summary>待つ形に入れたら true(入れなければ今までどおり飛ばす)。</summary>
+        private bool BeginHold()
+        {
+            if (IsHolding) return true;     // 同じ曲の失敗が重ねて届いた
+
+            int duration = Store != null && _currentIndex >= 0 ? Store.GetDurationSeconds(_currentIndex) : 0;
+            if (!ShouldHold(HoldFailedSongs, IsExternal, _currentIndex, duration)) return false;
+
+            _holding = true;
+            _holdIndex = _currentIndex;
+            _holdElapsed = 0f;
+            _holdLastTick = Time.time;
+
+            Debug.LogWarning("[UdonPlayerSession] 動画を再生できませんでした。曲を飛ばさずに "
+                             + duration + " 秒待ちます(ほかの人の手元では流れているかもしれないため)。",
+                             gameObject);
+
+            ScheduleHoldTick();
+            return true;
+        }
+
+        private void ScheduleHoldTick()
+        {
+            if (_holdTickScheduled) return;
+            _holdTickScheduled = true;
+            SendCustomEventDelayedSeconds(nameof(_HoldTick), 1f);
+        }
+
+        /// <summary>待っている間、1 秒ごとに呼ばれる。曲の長さぶん待ったら次へ進む。</summary>
+        public void _HoldTick()
+        {
+            _holdTickScheduled = false;
+            if (!_holding) return;
+
+            // 曲が変わった・URL になった・止めた —— もう待つ理由が無い。
+            if (!IsHolding)
+            {
+                _holding = false;
+                return;
+            }
+
+            float now = Time.time;
+            _holdElapsed = Advance(_holdElapsed, now - _holdLastTick, _isPlaying);
+            _holdLastTick = now;
+
+            int duration = Store != null ? Store.GetDurationSeconds(_currentIndex) : 0;
+            if (IsOver(_holdElapsed, duration))
+            {
+                _holding = false;
+                NotifyEnded();
+                return;
+            }
+
+            ScheduleHoldTick();
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.FailureHoldModel.ShouldHold"/> の写し。
+        /// </summary>
+        public bool ShouldHold(bool enabled, bool isExternal, int currentIndex, int durationSeconds)
+        {
+            if (!enabled) return false;
+            if (isExternal) return false;
+            if (currentIndex < 0) return false;
+            return durationSeconds > 0;
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.FailureHoldModel.Advance"/> の写し。
+        /// </summary>
+        public float Advance(float elapsed, float deltaSeconds, bool playing)
+        {
+            if (!playing) return elapsed;
+            if (deltaSeconds <= 0f) return elapsed;
+            return elapsed + deltaSeconds;
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.FailureHoldModel.IsOver"/> の写し。
+        /// </summary>
+        public bool IsOver(float elapsed, int durationSeconds)
+        {
+            return elapsed >= durationSeconds;
         }
 
         // ───────── 同期(Phase5-4)─────────

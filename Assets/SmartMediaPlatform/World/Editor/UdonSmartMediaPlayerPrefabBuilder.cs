@@ -490,6 +490,34 @@ namespace SmartMediaPlatform.World.EditorTools
             }
             if (_needsCompile) return root;
 
+            // ── 動画が再生できない人の手元だけ流す BGM(2026-12-15)
+            //    画面の音の出口と同じ場所・同じ聞こえ方にする。音源はフォルダから読み込む(無ければ空で、何もしない)。
+            UdonFallbackAudio fallback = null;
+            if (speaker != null)
+            {
+                var fallbackObject = Child(screenObject, "FallbackAudio");
+                fallbackObject.transform.localPosition = speaker.transform.localPosition;
+
+                var fallbackSource = fallbackObject.AddComponent<AudioSource>();
+                fallbackSource.playOnAwake = false;
+                fallbackSource.loop = false;
+                fallbackSource.spatialBlend = speaker.spatialBlend;
+                fallbackSource.minDistance = speaker.minDistance;
+                fallbackSource.maxDistance = speaker.maxDistance;
+                fallbackSource.rolloffMode = speaker.rolloffMode;
+                fallbackSource.volume = 0f;     // 鳴らすときに画面の音量で上書きする
+
+                fallback = Add<UdonFallbackAudio>(fallbackObject);
+                if (fallback != null)
+                {
+                    fallback.Session = session;
+                    fallback.Screen = screen;
+                    fallback.Source = fallbackSource;
+                    fallback.Clips = SmartMediaFallbackAudioTool.LoadClips();
+                }
+            }
+            if (_needsCompile) return root;
+
             // ── 根っこ(配線だけ)
             var smartPlayer = Add<UdonSmartMediaPlayer>(root);
             if (smartPlayer != null)
@@ -507,6 +535,7 @@ namespace SmartMediaPlatform.World.EditorTools
                 smartPlayer.BackendB = backendB;
                 smartPlayer.FaderB = faderB;
                 smartPlayer.Playlists = playlists;
+                smartPlayer.Fallback = fallback;
             }
 
             return root;

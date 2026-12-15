@@ -96,6 +96,9 @@ namespace SmartMediaPlatform.World.Udon
                  + "空ならプレイリストのタブは空のまま(ほかは今までどおり動く)")]
         public UdonPlaylistShelf Playlists;
 
+        [Tooltip("動画が再生できない人の手元だけ流す BGM(2026-12-15)。空なら流さない")]
+        public UdonFallbackAudio Fallback;
+
         [Header("困ったとき")]
         [Tooltip("配線の結果を Console に出す。「パネル N 枚」が 0 なら Core の挿し忘れ")]
         public bool LogWiring = true;

@@ -139,6 +139,7 @@ namespace SmartMediaPlatform.World.Udon.UI
                 if (NowPlaying.Sync == null && Controller != null) NowPlaying.Sync = Controller.Sync;
                 if (NowPlaying.Screen == null) NowPlaying.Screen = Screen;
                 if (NowPlaying.Panel == null) NowPlaying.Panel = this;
+                if (NowPlaying.Fallback == null && Core != null) NowPlaying.Fallback = Core.Fallback;
             }
 
             if (Transport != null)

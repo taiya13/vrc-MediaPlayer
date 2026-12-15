@@ -555,6 +555,14 @@ public static class SimCrossfade
         Check(!screen.SurfaceB.enabled, "2 枚目の面は最初は隠れている");
         Check(screen.MessageRoot != null && screen.MessageText != null, "画面に重ねる文字がつながっている");
         Check(screen.MessageRoot != null && !screen.MessageRoot.activeSelf, "画面の文字は最初は隠れている");
+
+        // 動画が再生できない人の手元だけ流す BGM(2026-12-15)。
+        UdonFallbackAudio fallback = player.Fallback;
+        Check(fallback != null, "BGM の部品がある");
+        Check(fallback != null && fallback.Session == player.Session && fallback.Screen == screen, "BGM は Session と画面につながっている");
+        Check(fallback != null && fallback.Source != null && fallback.Source != screen.Speaker && fallback.Source != screen.SpeakerB,
+              "BGM は動画とは別の音の出口で鳴らす");
+        Check(fallback != null && fallback.Source != null && !fallback.Source.playOnAwake, "BGM は勝手に鳴り始めない");
         Check(screen.MessageRoot != null
               && (screen.MessageRoot.GetComponent<Collider>() == null || !screen.MessageRoot.GetComponent<Collider>().enabled),
               "画面の文字には当たり判定が無い(パネルの操作を邪魔しない)");
@@ -683,6 +691,216 @@ public static class SimCrossfade
         UdonVideoBackend front = w.Session.ActiveBackend();
         var player = front != null ? front.Player as SimPlayer : null;
         return player != null && player.Audible;
+    }
+
+    // ───────── BGM(動画が再生できない人の手元だけ。2026-12-15)─────────
+
+    static UdonFallbackAudio AttachFallback(XWorld w)
+    {
+        var fallback = Make<UdonFallbackAudio>("FallbackAudio");
+        fallback.Session = w.Session;
+        fallback.Screen = w.Screen;
+        fallback.Source = fallback.gameObject.AddComponent<AudioSource>();
+        fallback.Clips = new AudioClip[] { new AudioClip(), new AudioClip(), new AudioClip() };
+        fallback.FadeSeconds = 1f;
+        return fallback;
+    }
+
+    /// <summary>この人の手元では、どの動画も再生できない(VRCVideoCacher が無い人のつもり)。</summary>
+    static void FailAll(XWorld w)
+    {
+        foreach (var media in w.Media.Values) media.Fail = true;
+    }
+
+    static bool BgmSounding(UdonFallbackAudio f)
+    {
+        return f.IsActive && f.Source.isPlaying && f.Source.volume > 0.05f;
+    }
+
+    /// <summary>
+    /// 二人の手元を進める。同期の見回り(Update)と BGM も動かし、
+    /// 0.5 秒ごとに持ち主の同期する値をゲストへ届ける(通信のつもり)。
+    /// </summary>
+    static bool RunPair(XWorld a, XWorld b, VRCPlayerApi pa, VRCPlayerApi pb,
+                        UdonSyncCoordinator sa, UdonSyncCoordinator sb,
+                        UdonFallbackAudio fa, UdonFallbackAudio fb,
+                        Func<bool> done, float maxSeconds)
+    {
+        int steps = (int)(maxSeconds / Dt + 0.5f);
+        for (int i = 0; i < steps; i++)
+        {
+            if (done()) return true;
+
+            Time.SimNow += Dt;
+            SimEvents.RunDue();
+
+            foreach (XWorld w in new[] { a, b })
+            {
+                Networking.SimLocal = w == a ? pa : pb;
+                w.PA.Advance(Dt);
+                w.PB.Advance(Dt);
+                CallUpdate(w.A);
+                CallUpdate(w.B);
+                CallUpdate(w.FA);
+                CallUpdate(w.FB);
+                CallUpdate(w.X);
+                CallUpdate(w.Options);
+                CallUpdate(w == a ? sa : sb);
+                if (w == a && fa != null) CallUpdate(fa);
+                if (w == b && fb != null) CallUpdate(fb);
+                w.Sample();
+            }
+
+            // 持ち主 → もう一人へ(どちらが持ち主でも)。
+            if (i % 5 == 0)
+            {
+                bool aOwns = Networking.SimOwner == pa;
+                Networking.SimLocal = aOwns ? pb : pa;
+                Deliver(aOwns ? sa : sb, aOwns ? sb : sa);
+            }
+        }
+        return done();
+    }
+
+    static void RunFallbackScenarios()
+    {
+        Sim.Scenario("[BGM] 持ち主だけ再生できない:持ち主の手元は BGM、ゲストは曲を最後まで聞ける", () =>
+        {
+            var owner = new VRCPlayerApi { playerId = 1, displayName = "持ち主", isLocal = true, isMaster = true };
+            var guest = new VRCPlayerApi { playerId = 2, displayName = "ゲスト", isLocal = true, isMaster = false };
+
+            var a = Build(6, 40f, true, true);
+            var b = Build(6, 40f, true, true);
+            FailAll(a);
+            UdonSyncCoordinator sa = AttachSync(a);
+            UdonSyncCoordinator sb = AttachSync(b);
+            UdonFallbackAudio fa = AttachFallback(a);
+            UdonFallbackAudio fb = AttachFallback(b);
+
+            Networking.SimOwner = owner;
+            AsPlayer(owner, () => { sa.EnsureInitialized(); sa.OnOwnershipTransferred(owner); a.Controller.PlayCatalogIndex(0); });
+            AsPlayer(guest, () => { sb.EnsureInitialized(); sb.OnOwnershipTransferred(owner); Deliver(sa, sb); });
+
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => FrontAudible(b) && BgmSounding(fa), 15f),
+                  "ゲストは曲 0 が鳴り、持ち主の手元は BGM が鳴る");
+            Check(a.Session.IsHolding, "持ち主は曲を飛ばさずに待っている");
+            Check(!fb.IsActive, "ゲストの手元では BGM は鳴らない");
+            Check(a.Session.IsPlaying && b.Session.IsPlaying, "二人とも再生中のまま(止まらない)");
+
+            // ゲストは最後近くまで聞ける(以前は持ち主の失敗で飛ばされていた)。
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => b.Session.ActiveBackend().GetTime() >= 30f, 40f),
+                  "ゲストは曲 0 を 30 秒以上聞ける");
+            Equal(0, b.Session.CurrentIndex, "その間、曲 0 のまま");
+
+            // 一時停止しても、位置は曲の頭へ戻らない(持ち主の動画は 0 秒のままなので、以前は戻っていた)。
+            float before = b.Session.ActiveBackend().GetTime();
+            AsPlayer(owner, () => a.Controller.TogglePlayPause());
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => !b.Session.IsPlaying, 3f), "ゲストも一時停止になる");
+            Check(sa.ExpectedPositionMs() > 20000, "配った位置は曲の途中のまま(" + sa.ExpectedPositionMs() / 1000 + " 秒)");
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => !fa.Source.isPlaying, 3f), "一時停止の間は BGM も止まる");
+
+            AsPlayer(owner, () => a.Controller.TogglePlayPause());
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => b.Session.IsPlaying && FrontAudible(b), 5f), "再開する");
+            Run(b, 0f);
+            Check(b.Session.ActiveBackend().GetTime() >= before - 2f, "再開しても頭に戻らない("
+                  + b.Session.ActiveBackend().GetTime().ToString("0.0") + " 秒)");
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => BgmSounding(fa), 3f), "持ち主の BGM も戻る");
+
+            // 曲の長さぶん待ったら、持ち主が次へ進め、ゲストも次の曲を聞ける。
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb,
+                          () => b.Session.CurrentIndex != 0 && FrontAudible(b), 40f),
+                  "曲の長さぶん待ったら次の曲へ進み、ゲストの手元で鳴る");
+            Check(BgmSounding(fa), "持ち主の手元は BGM が続いている(次の曲も再生できないため)");
+        });
+
+        Sim.Scenario("[BGM] ゲストだけ再生できない:ゲストの手元だけ BGM。再生できる曲が来たら BGM をやめる", () =>
+        {
+            var owner = new VRCPlayerApi { playerId = 1, displayName = "持ち主", isLocal = true, isMaster = true };
+            var guest = new VRCPlayerApi { playerId = 2, displayName = "ゲスト", isLocal = true, isMaster = false };
+
+            var a = Build(6, 40f, true, true);
+            var b = Build(6, 40f, true, true);
+            FailAll(b);
+            UdonSyncCoordinator sa = AttachSync(a);
+            UdonSyncCoordinator sb = AttachSync(b);
+            UdonFallbackAudio fa = AttachFallback(a);
+            UdonFallbackAudio fb = AttachFallback(b);
+
+            Networking.SimOwner = owner;
+            AsPlayer(owner, () => { sa.EnsureInitialized(); sa.OnOwnershipTransferred(owner); a.Controller.PlayCatalogIndex(0); });
+            AsPlayer(guest, () => { sb.EnsureInitialized(); sb.OnOwnershipTransferred(owner); Deliver(sa, sb); });
+
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => FrontAudible(a) && BgmSounding(fb), 15f),
+                  "持ち主は曲 0 が鳴り、ゲストの手元は BGM");
+            Check(!fa.IsActive, "持ち主の手元では BGM は鳴らない");
+            Check(!b.Session.IsHolding, "ゲストは曲を進める立場ではないので、待つ仕組みは動かない");
+
+            int plays = fb.Source.SimPlays;
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => a.Session.CurrentIndex != 0, 60f), "持ち主の手元で曲が終わり、次へ進む");
+            int nextSong = a.Session.CurrentIndex;
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => b.Session.CurrentIndex == nextSong, 5f), "ゲストにも次の曲が届く");
+            RunPair(a, b, owner, guest, sa, sb, fa, fb, () => false, 6f);
+            Check(BgmSounding(fb), "次の曲を読み込んでいる間も、失敗しても、BGM は途切れない");
+            Equal(plays, fb.Source.SimPlays, "BGM を頭から鳴らし直していない");
+
+            // その次の曲は、ゲストの手元でも再生できる(VRCVideoCacher を入れたつもり)。
+            foreach (var media in b.Media.Values) media.Fail = false;
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => FrontAudible(b), 60f), "再生できる曲が来たら、ゲストの手元でも動画が鳴る");
+            Check(RunPair(a, b, owner, guest, sa, sb, fa, fb, () => !fb.IsActive && !fb.Source.isPlaying, 3f), "BGM はフェードして止まる");
+        });
+
+        Sim.Scenario("[BGM] 再生できない人に持ち主が移っても、曲の長さぶん待ってから次へ進む(止まらない)", () =>
+        {
+            var owner = new VRCPlayerApi { playerId = 1, displayName = "持ち主", isLocal = true, isMaster = true };
+            var guest = new VRCPlayerApi { playerId = 2, displayName = "ゲスト", isLocal = true, isMaster = false };
+
+            var a = Build(6, 40f, true, true);
+            var b = Build(6, 40f, true, true);
+            FailAll(b);
+            UdonSyncCoordinator sa = AttachSync(a);
+            UdonSyncCoordinator sb = AttachSync(b);
+
+            Networking.SimOwner = owner;
+            AsPlayer(owner, () => { sa.EnsureInitialized(); sa.OnOwnershipTransferred(owner); a.Controller.PlayCatalogIndex(0); });
+            AsPlayer(guest, () => { sb.EnsureInitialized(); sb.OnOwnershipTransferred(owner); Deliver(sa, sb); });
+            Check(RunPair(a, b, owner, guest, sa, sb, null, null, () => FrontAudible(a) && b.Session.ActiveBackend().HasError, 15f),
+                  "持ち主は鳴り、ゲストの手元は失敗している");
+
+            // 持ち主が抜けて、ゲストが持ち主になる。
+            Networking.SimOwner = guest;
+            AsPlayer(guest, () => sb.OnOwnershipTransferred(guest));
+            Check(RunPair(a, b, owner, guest, sa, sb, null, null, () => b.Session.IsHolding, 3f),
+                  "引き継いだ人の手元で、失敗していた曲を待つ仕組みが始まる");
+            Check(RunPair(a, b, owner, guest, sa, sb, null, null, () => b.Session.CurrentIndex != 0, 50f),
+                  "曲の長さぶん待ったら次へ進む(誰も進めずに止まる、にならない)");
+        });
+
+        Sim.Scenario("[BGM] 一人で、どの動画も再生できない:BGM が流れ続け、曲ごとに試し直し、止まらない", () =>
+        {
+            var w = Build(6, 30f, true, true);
+            FailAll(w);
+            UdonFallbackAudio f = AttachFallback(w);
+
+            Start(w);
+            bool sounding = false;
+            for (int i = 0; i < 100 && !sounding; i++) { Step(w); CallUpdate(f); sounding = BgmSounding(f); }
+            Check(sounding, "BGM が鳴る");
+
+            int songs = 0;
+            int last = w.Session.CurrentIndex;
+            bool alwaysSounding = true;
+            for (int i = 0; i < (int)(130f / Dt); i++)
+            {
+                Step(w);
+                CallUpdate(f);
+                if (w.Session.CurrentIndex != last) { songs++; last = w.Session.CurrentIndex; }
+                if (!f.IsActive) alwaysSounding = false;
+            }
+
+            Check(songs >= 3, "曲の長さごとに次の曲を試し直す(" + songs + " 曲)");
+            Check(w.Session.IsPlaying, "何曲失敗しても、あきらめて止まらない");
+            Check(alwaysSounding, "その間ずっと BGM のまま");
+        });
     }
 
     static void RunUrlScenarios()
@@ -1492,6 +1710,7 @@ public static class SimCrossfade
     public static void Run()
     {
         RunUrlScenarios();
+        RunFallbackScenarios();
 
         Sim.Scenario("[おすすめ] カードの「＋」を押しても曲は変わらない(カードの「再生」が一緒に届いても)", () =>
         {
@@ -1604,9 +1823,23 @@ public static class SimCrossfade
             Check(w.PA.Audible, "最後近くでも鳴っている");
             Equal(0, w.Session.CurrentIndex, "まだ前の曲");
 
-            // 前の曲が終わったら、今までの道で次へ(1 は壊れているので飛ばして 2 へ)
-            Check(RunUntil(w, () => w.Session.CurrentIndex == 2 && w.PA.Audible, 40f), "壊れた曲を飛ばして、その次が鳴る");
+            // 前の曲が終わったら、今までの道で次へ。1 は壊れているので、
+            // 曲の長さぶん待ってから(ほかの人は聞けているかもしれないため。2026-12-15)2 へ。
+            Check(RunUntil(w, () => w.Session.CurrentIndex == 1 && w.Session.IsHolding, 40f),
+                  "壊れた曲は飛ばさずに、曲の長さぶん待つ");
+            Check(RunUntil(w, () => w.Session.CurrentIndex == 2 && w.PA.Audible, 80f), "待ち終わったら、その次が鳴る");
             Check(MinLoadGap() >= 4.99f, "読み込みの間隔は 5 秒以上空いている(" + MinLoadGap().ToString("0.0") + ")");
+        });
+
+        Sim.Scenario("[失敗した曲] 待たない設定なら、今までどおり壊れた曲をすぐ飛ばす", () =>
+        {
+            var w = Build(10, 60f);
+            w.Session.HoldFailedSongs = false;
+            w.Media["sim://1"].Fail = true;
+            Start(w, 1, 2);
+
+            Check(RunUntil(w, () => w.Session.CurrentIndex == 2 && w.PA.Audible, 100f), "壊れた曲を飛ばして、その次が鳴る");
+            Check(!w.Session.IsHolding, "待っていない");
         });
 
         Sim.Scenario("[重ねる] 重なっている最中に別の曲を選ぶと、すぐその曲になる", () =>

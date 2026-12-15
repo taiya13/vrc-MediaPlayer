@@ -292,6 +292,20 @@ namespace UnityEditor
         public static AssetImporter GetAtPath(string path) { return null; }
     }
 
+    public struct AudioImporterSampleSettings
+    {
+        public UnityEngine.AudioClipLoadType loadType;
+        public UnityEngine.AudioCompressionFormat compressionFormat;
+        public float quality;
+    }
+
+    public class AudioImporter : AssetImporter
+    {
+        public AudioImporterSampleSettings defaultSampleSettings { get; set; }
+        public bool loadInBackground { get; set; }
+        public bool forceToMono { get; set; }
+    }
+
     public class TextureImporter : AssetImporter
     {
         public TextureImporterType textureType { get; set; }

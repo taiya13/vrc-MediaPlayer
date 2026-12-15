@@ -236,6 +236,8 @@ namespace UnityEngine
     }
     public class AudioMixerGroupStub : Object { }
     public enum AudioRolloffMode { Logarithmic, Linear, Custom }
+    public enum AudioClipLoadType { DecompressOnLoad, CompressedInMemory, Streaming }
+    public enum AudioCompressionFormat { PCM, Vorbis, ADPCM, MP3, VAG, HEVAG, XMA, AAC, GCADPCM, ATRAC9 }
     public class AudioClip : Object
     {
         public float length { get { return 0f; } }

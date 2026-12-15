@@ -37,6 +37,9 @@ namespace SmartMediaPlatform.World.Udon.UI
         [Tooltip("エラーの理由を、パネルの結果の行にも残す。空なら残さない")]
         public UdonMediaPanel Panel;
 
+        [Tooltip("動画が再生できない人の手元だけ流す BGM(2026-12-15)。空なら出さない")]
+        public UdonFallbackAudio Fallback;
+
         [Header("文字(空でも動く)")]
         [Tooltip("帯のいちばん上の小さな見出し。「〇〇だけ流しています」もここに出す")]
         public Text KickerText;
@@ -91,6 +94,8 @@ namespace SmartMediaPlatform.World.Udon.UI
         public string ExhaustedLabel = "次がありません";
         public string LoadingLabel = "読み込み中…";
         public string ErrorLabel = "再生エラー";
+        public string FallbackLabel = "BGM を流しています";
+        public string FallbackScreenLabel = "動画を再生できないため、BGM を流しています";
         public string ExternalTitle = "URL の動画";
 
         /// <summary>
@@ -273,12 +278,17 @@ namespace SmartMediaPlatform.World.Udon.UI
             bool failed = backend.HasError;
             bool loading = !failed && Session.IsPlaying && (backend.IsLoading || !backend.IsPlaying);
 
-            SetText(StateText, failed
-                ? ErrorLabel
-                : (loading ? LoadingLabel : (Session.IsPlaying ? "" : PausedLabel)));
+            // 動画の代わりに BGM を流しているなら、エラーや読み込み中よりそれを伝える(2026-12-15)。
+            bool fallback = Fallback != null && Fallback.IsActive && Session.IsPlaying;
+
+            SetText(StateText, fallback
+                ? FallbackLabel
+                : (failed ? ErrorLabel : (loading ? LoadingLabel : (Session.IsPlaying ? "" : PausedLabel))));
 
             // 画面の真ん中にも出す。何も無ければ消える。
-            ShowScreenMessage(failed ? backend.ErrorMessage() : (loading ? LoadingLabel : ""));
+            ShowScreenMessage(fallback
+                ? FallbackScreenLabel
+                : (failed ? backend.ErrorMessage() : (loading ? LoadingLabel : "")));
 
             // エラーになった瞬間だけ、理由をパネルの結果の行に残す(画面を見ていなくても分かるように)。
             if (failed && !_errorReported)
