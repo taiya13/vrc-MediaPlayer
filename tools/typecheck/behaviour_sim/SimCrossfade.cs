@@ -912,6 +912,53 @@ public static class SimCrossfade
             Check(!fromPrefab.IsActive && !fromPrefab.Source.isPlaying, "使われていないほうは鳴らない(二重にならない)");
         });
 
+        Sim.Scenario("[BGM] BGM を流している間も、パネルの一時停止・停止・音量が効く", () =>
+        {
+            var w = Build(6, 120f, true, true);
+            FailAll(w);
+            UdonFallbackAudio f = AttachFallback(w);
+
+            var transport = Make<SmartMediaPlatform.World.Udon.UI.UdonTransportView>("Transport");
+            transport.Controller = w.Controller;
+            transport.Session = w.Session;
+            transport.Screen = w.Screen;
+            transport.DoubleFireGuard = 0f;
+
+            Start(w);
+            Func<float, bool> run = seconds =>
+            {
+                for (int i = 0; i < (int)(seconds / Dt); i++) { Step(w); CallUpdate(f); }
+                return true;
+            };
+            run(5f);
+            Check(BgmSounding(f), "BGM が鳴る");
+
+            // 音量:パネルで下げると BGM も小さくなる。
+            float before = f.Source.volume;
+            for (int i = 0; i < 4; i++) transport.VolumeDown();
+            run(0.5f);
+            Check(f.Source.volume < before - 0.1f, "音量を下げると BGM も小さくなる(" + before.ToString("0.00")
+                  + " → " + f.Source.volume.ToString("0.00") + ")");
+            Check(Mathf.Abs(f.Source.volume - w.Screen.Volume) < 0.02f, "BGM の音量は画面の音量と同じ");
+
+            // 一時停止 → BGM も止まる。再開 → 続きから戻る。
+            int plays = f.Source.SimPlays;
+            transport.TogglePlayPause();
+            run(3f);
+            Check(!w.Session.IsPlaying, "一時停止になる");
+            Check(!f.Source.isPlaying, "一時停止の間は BGM も止まる");
+
+            transport.TogglePlayPause();
+            run(3f);
+            Check(w.Session.IsPlaying && BgmSounding(f), "再開すると BGM も戻る");
+            Equal(plays, f.Source.SimPlays, "BGM は頭からではなく続きから");
+
+            // 停止(「…」の ■ 停止)→ BGM も止まる。
+            transport.Stop();
+            run(3f);
+            Check(!f.Source.isPlaying, "停止すると BGM も止まる");
+        });
+
         Sim.Scenario("[BGM] 一人で、どの動画も再生できない:BGM が流れ続け、曲ごとに試し直し、止まらない", () =>
         {
             var w = Build(6, 30f, true, true);
