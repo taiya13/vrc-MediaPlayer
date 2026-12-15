@@ -1,5 +1,6 @@
 #if UNITY_EDITOR && VRC_SDK_VRCSDK3
 using System.Collections.Generic;
+using SmartMediaPlatform.Video.EditorTools;
 using SmartMediaPlatform.World.Udon;
 using UdonSharpEditor;
 using UnityEditor;
@@ -10,7 +11,10 @@ namespace SmartMediaPlatform.World.EditorTools
 {
     /// <summary>
     /// <b>動画が再生できない人の手元で流す BGM の音源を登録する。</b>2026-12-15。
-    /// <c>Tools > Smart Media Platform > BGM(予備の音源)を読み込み直す</c>。
+    /// <c>Tools > Smart Media Platform > BGM(予備の音源)を足す・読み込み直す</c>。
+    ///
+    /// <b>Prefab を作り直さずに使えます。</b>置いてある SmartMediaPlayer に BGM の部品が無ければ、
+    /// 画面の音の出口のそばに足します(作り直すと、置いた位置や 2 枚目のパネルのつながりが外れることがあるため)。
     ///
     /// 音源は <see cref="Folder"/> に入れます。<c>SmartMediaPlatform_Data</c> の下なので、
     /// Git にも配布物にも入りません(音源の権利は、置いた人が確認してください)。
@@ -20,7 +24,7 @@ namespace SmartMediaPlatform.World.EditorTools
     /// </summary>
     public static class SmartMediaFallbackAudioTool
     {
-        private const string MenuPath = "Tools/Smart Media Platform/BGM(予備の音源)を読み込み直す";
+        private const string MenuPath = "Tools/Smart Media Platform/BGM(予備の音源)を足す・読み込み直す";
 
         /// <summary>音源を置くフォルダ。</summary>
         public const string Folder = "Assets/SmartMediaPlatform_Data/FallbackAudio";
@@ -31,31 +35,47 @@ namespace SmartMediaPlatform.World.EditorTools
             bool created = EnsureFolder();
             AudioClip[] clips = LoadClips();
 
-            var targets = Object.FindObjectsOfType<UdonFallbackAudio>(true);
+            int added = 0;
             int assigned = 0;
-            foreach (UdonFallbackAudio target in targets)
+            bool needsCompile = false;
+
+            foreach (UdonSmartMediaPlayer core in Object.FindObjectsOfType<UdonSmartMediaPlayer>(true))
             {
-                if (target == null || !target.gameObject.scene.IsValid()) continue;
-                Assign(target, clips);
+                if (core == null || !core.gameObject.scene.IsValid()) continue;
+
+                bool wasMissing = core.Fallback == null;
+                UdonFallbackAudio fallback = EnsureFallback(core, ref needsCompile);
+                if (fallback == null) continue;
+
+                if (wasMissing) added++;
+                Assign(fallback, clips);
                 assigned++;
             }
 
-            string message;
-            if (clips.Length == 0)
+            if (needsCompile)
             {
-                message = (created ? "フォルダを作りました。\n" : "")
-                          + Folder + " に音源(mp3 / ogg / wav)が 1 つもありません。\n"
-                          + "パブリックドメインや CC0 など、ワールドで使ってよい音源を入れてから、もう一度実行してください。";
+                EditorUtility.DisplayDialog("Smart Media Platform",
+                    UdonSharpSceneUtility.RecompileInstruction(MenuPath), "OK");
+                return;
             }
-            else if (assigned == 0)
+
+            string message = "";
+            if (created) message += "音源を入れるフォルダを作りました:" + Folder + "\n";
+            if (added > 0) message += "置いてある SmartMediaPlayer に BGM の部品を足しました(" + added + " 台)。\n";
+
+            if (assigned == 0)
             {
-                message = "音源は " + clips.Length + " 曲ありますが、シーンに BGM の部品がありません。\n"
-                          + "SmartMediaPlayer を作り直してください(作り直すと自動で入ります)。";
+                message += "シーンに SmartMediaPlayer がありません。";
+            }
+            else if (clips.Length == 0)
+            {
+                message += Folder + " に音源(mp3 / ogg / wav)が 1 つもありません。\n"
+                           + "パブリックドメインや CC0 など、ワールドで使ってよい音源を入れてから、もう一度実行してください。";
             }
             else
             {
-                message = "BGM の音源を " + clips.Length + " 曲登録しました。\n"
-                          + "動画が再生できない人の手元だけで流れます。";
+                message += "BGM の音源を " + clips.Length + " 曲登録しました。\n"
+                           + "動画が再生できない人の手元だけで流れます。";
             }
 
             Debug.Log("[SmartMediaFallbackAudioTool] " + message);
@@ -108,6 +128,66 @@ namespace SmartMediaPlatform.World.EditorTools
         }
 
         // ───────── 内部 ─────────
+
+        /// <summary>
+        /// プレイヤーの BGM の部品を返す。無ければ、画面の音の出口のそばに足す。
+        /// UdonSharp のプログラムが未生成なら null を返し、<paramref name="needsCompile"/> を立てる。
+        /// </summary>
+        private static UdonFallbackAudio EnsureFallback(UdonSmartMediaPlayer core, ref bool needsCompile)
+        {
+            if (core.Fallback != null) return core.Fallback;
+
+            UdonMediaScreen screen = core.Screen;
+            if (screen == null || core.Session == null) return null;
+
+            AudioSource speaker = screen.Speaker;
+            var fallbackObject = new GameObject("FallbackAudio");
+            Undo.RegisterCreatedObjectUndo(fallbackObject, "BGM を足す");
+            fallbackObject.transform.SetParent(screen.transform, false);
+            if (speaker != null) fallbackObject.transform.position = speaker.transform.position;
+
+            var source = fallbackObject.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.loop = false;
+            source.volume = 0f;     // 鳴らすときに画面の音量で上書きする
+            if (speaker != null)
+            {
+                source.spatialBlend = speaker.spatialBlend;
+                source.minDistance = speaker.minDistance;
+                source.maxDistance = speaker.maxDistance;
+                source.rolloffMode = speaker.rolloffMode;
+            }
+
+            bool compile;
+            var fallback = UdonSharpSceneUtility.AddUdonSharpComponent(
+                fallbackObject, typeof(UdonFallbackAudio), out compile) as UdonFallbackAudio;
+            if (compile || fallback == null)
+            {
+                needsCompile = true;
+                Object.DestroyImmediate(fallbackObject);
+                return null;
+            }
+
+            fallback.Session = core.Session;
+            fallback.Screen = screen;
+            fallback.Source = source;
+            fallback.Owner = core;
+            UdonSharpEditorUtility.CopyProxyToUdon(fallback);
+
+            Undo.RecordObject(core, "BGM を足す");
+            core.Fallback = fallback;
+            UdonSharpEditorUtility.CopyProxyToUdon(core);
+            EditorUtility.SetDirty(core);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(core);
+
+            var backing = UdonSharpEditorUtility.GetBackingUdonBehaviour(core);
+            if (backing != null)
+            {
+                EditorUtility.SetDirty(backing);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(backing);
+            }
+            return fallback;
+        }
 
         private static bool EnsureFolder()
         {

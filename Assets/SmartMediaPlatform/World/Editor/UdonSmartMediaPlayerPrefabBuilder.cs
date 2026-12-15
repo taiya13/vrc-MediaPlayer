@@ -537,6 +537,7 @@ namespace SmartMediaPlatform.World.EditorTools
                 smartPlayer.Playlists = playlists;
                 smartPlayer.Fallback = fallback;
             }
+            if (fallback != null) fallback.Owner = smartPlayer;
 
             return root;
         }

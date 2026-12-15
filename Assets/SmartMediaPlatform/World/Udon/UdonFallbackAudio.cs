@@ -34,6 +34,10 @@ namespace SmartMediaPlatform.World.Udon
         [Tooltip("BGM を鳴らす AudioSource")]
         public AudioSource Source;
 
+        [Tooltip("この BGM を使っているプレイヤー。プレイヤーの Fallback 欄が自分でなければ何もしない"
+                 + "(メニューで足したあとに Prefab を作り直して 2 つになっても、二重に鳴らないように)")]
+        public UdonSmartMediaPlayer Owner;
+
         [Header("音源")]
         [Tooltip("流す音源。メニューの「BGM(予備の音源)を読み込み直す」で入る")]
         public AudioClip[] Clips;
@@ -67,6 +71,15 @@ namespace SmartMediaPlatform.World.Udon
         void Update()
         {
             if (Session == null) return;
+
+            // 使われていない BGM(作り直しで 2 つになったときの古いほう)は黙っている。
+            if (Owner != null && Owner.Fallback != this)
+            {
+                if (_sounding && Source != null) Source.Stop();
+                _sounding = false;
+                _active = false;
+                return;
+            }
 
             bool wasActive = _active;
             _active = ShouldBeActive(_active, HasClips, Session.HasCurrent,

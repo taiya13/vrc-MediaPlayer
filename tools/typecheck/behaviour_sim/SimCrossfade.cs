@@ -875,6 +875,43 @@ public static class SimCrossfade
                   "曲の長さぶん待ったら次へ進む(誰も進めずに止まる、にならない)");
         });
 
+        Sim.Scenario("[BGM] 作り直さずにメニューで足せる。2 つになっても、使われているほうだけが鳴る", () =>
+        {
+            var w = Build(6, 30f, true, true);
+            FailAll(w);
+
+            var core = Make<UdonSmartMediaPlayer>("SmartMediaPlayer");
+            core.Session = w.Session;
+            core.Screen = w.Screen;
+            w.Screen.Speaker.spatialBlend = 1f;
+            w.Screen.Speaker.maxDistance = 25f;
+
+            // メニューの「足す」(シーンを探す所は除いて、足す所だけ呼ぶ)。
+            MethodInfo ensure = typeof(SmartMediaPlatform.World.EditorTools.SmartMediaFallbackAudioTool)
+                .GetMethod("EnsureFallback", BindingFlags.NonPublic | BindingFlags.Static);
+            object[] args = { core, false };
+            var added = ensure.Invoke(null, args) as UdonFallbackAudio;
+
+            Check(added != null && core.Fallback == added, "置いてあるプレイヤーに BGM の部品が足される");
+            Check(added != null && added.Session == w.Session && added.Screen == w.Screen && added.Owner == core,
+                  "Session・画面・プレイヤーにつながっている");
+            Check(added != null && added.Source != null && !added.Source.playOnAwake
+                  && added.Source.maxDistance == 25f && added.Source.spatialBlend == 1f,
+                  "画面の音の出口と同じ聞こえ方");
+            object[] again = { core, false };
+            Check(ensure.Invoke(null, again) == (object)added, "2 回実行しても増えない");
+
+            // あとで Prefab を作り直して、Prefab 側にも BGM ができたつもり。
+            added.Clips = new AudioClip[] { new AudioClip(), new AudioClip() };
+            var fromPrefab = AttachFallback(w);
+            fromPrefab.Owner = core;
+
+            Start(w);
+            for (int i = 0; i < 100; i++) { Step(w); CallUpdate(added); CallUpdate(fromPrefab); }
+            Check(BgmSounding(added), "プレイヤーが使っているほうは鳴る");
+            Check(!fromPrefab.IsActive && !fromPrefab.Source.isPlaying, "使われていないほうは鳴らない(二重にならない)");
+        });
+
         Sim.Scenario("[BGM] 一人で、どの動画も再生できない:BGM が流れ続け、曲ごとに試し直し、止まらない", () =>
         {
             var w = Build(6, 30f, true, true);
