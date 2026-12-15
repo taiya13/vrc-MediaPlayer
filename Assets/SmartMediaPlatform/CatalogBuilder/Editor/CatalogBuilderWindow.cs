@@ -504,6 +504,75 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
             }
 
             EditorGUILayout.EndHorizontal();
+
+            if (_checkedIds.Count > 0) DrawCheckedMoveButtons();
+        }
+
+        // ───────── チェックした曲をまとめて動かす(2026-12-15)─────────
+
+        private void DrawCheckedMoveButtons()
+        {
+            // 並べ替えて表示している間は、見えている隣と本当の隣が違うので動かさない(▲▼ と同じ約束)。
+            bool manual = _sortOrder == CatalogSortOrder.Manual && !_sortDescending;
+            if (!manual)
+            {
+                EditorGUILayout.LabelField("☑ をまとめて動かすには、並びを「手動順」にしてください。", EditorStyles.miniLabel);
+                return;
+            }
+
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Label("☑ を", EditorStyles.miniBoldLabel, GUILayout.Width(28f));
+
+            if (GUILayout.Button("先頭へ", EditorStyles.miniButtonLeft)) MoveChecked(0, 0);
+            if (GUILayout.Button("1 つ上へ", EditorStyles.miniButtonMid)) MoveChecked(-1, 0);
+            if (GUILayout.Button("1 つ下へ", EditorStyles.miniButtonMid)) MoveChecked(1, 0);
+            if (GUILayout.Button("末尾へ", EditorStyles.miniButtonRight)) MoveChecked(0, _draft.Count);
+
+            EditorGUILayout.EndHorizontal();
+
+            // 好きな場所へ:一覧で 1 曲を選んで(押して)、その前か後ろへ差し込む。
+            CatalogDraftItem target = _draft.GetAt(_selected);
+            bool canInsert = target != null && !IsChecked(target);
+
+            EditorGUILayout.BeginHorizontal();
+            using (new EditorGUI.DisabledScope(!canInsert))
+            {
+                if (GUILayout.Button("選んでいる曲の前へ", EditorStyles.miniButtonLeft)) MoveChecked(0, _selected);
+                if (GUILayout.Button("選んでいる曲の後ろへ", EditorStyles.miniButtonRight)) MoveChecked(0, _selected + 1);
+            }
+            EditorGUILayout.EndHorizontal();
+
+            if (!canInsert)
+            {
+                EditorGUILayout.LabelField(
+                    "好きな位置へ入れるときは、チェックしていない曲を 1 つ押して選んでから使います。",
+                    EditorStyles.miniLabel);
+            }
+        }
+
+        /// <summary>
+        /// チェックした曲をまとめて動かす。<paramref name="step"/> が -1 / +1 なら 1 段ずつ、
+        /// 0 なら <paramref name="insertAt"/>(動かす前の位置)へ差し込む。
+        /// </summary>
+        private void MoveChecked(int step, int insertAt)
+        {
+            var positions = new List<int>();
+            for (int i = 0; i < _draft.Count; i++)
+            {
+                if (IsChecked(_draft.GetAt(i))) positions.Add(i);
+            }
+            if (positions.Count == 0) return;
+
+            CatalogDraftItem selected = _draft.GetAt(_selected);
+
+            bool moved = step != 0
+                ? _draft.MoveItemsBy(positions.ToArray(), step)
+                : _draft.MoveItemsTo(positions.ToArray(), insertAt) >= 0;
+            if (!moved) return;
+
+            _orderBeforeApply = null;   // 「順番を元に戻す」は、まとめて並べ替えた直後だけのもの
+            _selected = IndexOfItem(selected);
+            MarkDirty();
         }
 
         private void DrawGroupedList()

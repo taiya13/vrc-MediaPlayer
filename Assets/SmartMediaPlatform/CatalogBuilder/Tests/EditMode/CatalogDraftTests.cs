@@ -73,6 +73,73 @@ namespace SmartMediaPlatform.CatalogBuilder.Tests
             Assert.AreEqual("y", draft.GetAt(3).Id);   // ジャンル無しは最後
         }
 
+        private static string Ids(CatalogDraft draft)
+        {
+            string text = "";
+            for (int i = 0; i < draft.Count; i++) text += draft.GetAt(i).Id;
+            return text;
+        }
+
+        private static CatalogDraft Letters(string ids)
+        {
+            var draft = new CatalogDraft();
+            foreach (char c in ids) draft.Add(Item(c.ToString(), c.ToString(), "u" + c));
+            return draft;
+        }
+
+        [Test]
+        public void CheckedItemsMoveTogetherToTheTopOrBottom()
+        {
+            var draft = Letters("abcdef");
+            Assert.AreEqual(0, draft.MoveItemsTo(new[] { 4, 1 }, 0));
+            Assert.AreEqual("beacdf", Ids(draft));
+
+            draft = Letters("abcdef");
+            Assert.AreEqual(4, draft.MoveItemsTo(new[] { 0, 2 }, draft.Count));
+            Assert.AreEqual("bdefac", Ids(draft));
+        }
+
+        [Test]
+        public void CheckedItemsCanBeInsertedBeforeOrAfterAnotherItem()
+        {
+            // e の前へ(e は動かす前の位置 4)
+            var draft = Letters("abcdef");
+            Assert.AreEqual(2, draft.MoveItemsTo(new[] { 0, 1 }, 4));
+            Assert.AreEqual("cdabef", Ids(draft));
+
+            // b の後ろへ(動かす前の位置 1 の次 = 2)
+            draft = Letters("abcdef");
+            Assert.AreEqual(2, draft.MoveItemsTo(new[] { 4, 5 }, 2));
+            Assert.AreEqual("abefcd", Ids(draft));
+        }
+
+        [Test]
+        public void CheckedItemsMoveUpAndDownOneStepTogether()
+        {
+            var draft = Letters("abcdef");
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 2, 4 }, -1));
+            Assert.AreEqual("acbedf", Ids(draft));
+
+            draft = Letters("abcdef");
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 0, 1, 3 }, -1));   // 先頭の 2 つは動かない
+            Assert.AreEqual("abdcef", Ids(draft));
+
+            draft = Letters("abcdef");
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 4, 5 }, 1) == false);
+            Assert.AreEqual("abcdef", Ids(draft));
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 1, 3 }, 1));
+            Assert.AreEqual("acbedf", Ids(draft));
+        }
+
+        [Test]
+        public void MovingNothingChangesNothing()
+        {
+            var draft = Letters("abc");
+            Assert.AreEqual(-1, draft.MoveItemsTo(new int[0], 0));
+            Assert.IsFalse(draft.MoveItemsBy(null, 1));
+            Assert.AreEqual("abc", Ids(draft));
+        }
+
         // ───────── 作りかけを許す ─────────
 
         [Test]
