@@ -687,22 +687,30 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
                     }
                 }
 
-                // 並べ替えは「元の並び」に対して効く。見えている隣と本当の隣が
-                // 違うときに動かすと、思っていない場所へ飛ぶ。
-                bool canMove = _filter.IsEmpty && _sortOrder == CatalogSortOrder.Manual
-                               && !_sortDescending;
+            }
 
-                using (new EditorGUI.DisabledScope(!canMove))
+            // 並べ替えは「元の並び」に対して効く。見えている隣と本当の隣が
+            // 違うときに動かすと、思っていない場所へ飛ぶ。
+            // ── チェックした曲があれば、▲▼ はそれをまとめて動かす(2026-12-15)。
+            //    無ければ今までどおり、選んでいる 1 曲だけ。
+            bool hasChecked = _checkedIds.Count > 0;
+            bool canMove = _filter.IsEmpty && _sortOrder == CatalogSortOrder.Manual
+                           && !_sortDescending && (hasChecked || _selected >= 0);
+
+            using (new EditorGUI.DisabledScope(!canMove))
+            {
+                if (GUILayout.Button(new GUIContent("▲", hasChecked ? "チェックした曲をまとめて 1 つ上へ" : "選んでいる曲を 1 つ上へ"),
+                                     GUILayout.Width(28f)))
                 {
-                    if (GUILayout.Button("▲", GUILayout.Width(28f)))
-                    {
-                        if (_draft.Move(_selected, -1)) { _selected--; MarkDirty(); }
-                    }
+                    if (hasChecked) MoveChecked(-1, 0);
+                    else if (_draft.Move(_selected, -1)) { _selected--; MarkDirty(); }
+                }
 
-                    if (GUILayout.Button("▼", GUILayout.Width(28f)))
-                    {
-                        if (_draft.Move(_selected, 1)) { _selected++; MarkDirty(); }
-                    }
+                if (GUILayout.Button(new GUIContent("▼", hasChecked ? "チェックした曲をまとめて 1 つ下へ" : "選んでいる曲を 1 つ下へ"),
+                                     GUILayout.Width(28f)))
+                {
+                    if (hasChecked) MoveChecked(1, 0);
+                    else if (_draft.Move(_selected, 1)) { _selected++; MarkDirty(); }
                 }
             }
 
