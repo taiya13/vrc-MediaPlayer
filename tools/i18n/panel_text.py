@@ -302,6 +302,8 @@ namespace SmartMediaPlatform.World.Udon
     /// <list type="bullet">
     /// <item><b>同期しません。</b>見る人ごとに、自分の手元だけ言語が変わります</item>
     /// <item>選んだ言語はその人の保存データ(PlayerData)に残り、次に来たときも同じ言語で始まります</item>
+    /// <item>まだ選んだことが無い人は、VRChat の表示言語に合わせます(<c>VRCPlayerApi.GetCurrentLanguage()</c>)。
+    ///       日本語・中国語・韓国語以外は English</item>
     /// <item>パネルの右上の「Language」つまみで切り替えます(<see cref="UI.UdonMediaPanel.CycleLanguage"/>)</item>
     /// </list>
     /// 曲名やアーティスト名は訳しません(カタログのまま)。VRCUrl は扱いません。
@@ -318,12 +320,18 @@ namespace SmartMediaPlatform.World.Udon
         public const string StorageKey = "SmartMediaPlatform.Language";
 
         [Tooltip("ワールドに入ったときの言語(0 = 日本語 / 1 = English / 2 = 中文 / 3 = 한국어)。"
-                 + "前に選んだ言語が保存されていれば、そちらが優先")]
+                 + "前に選んだ言語が保存されていれば、そちらが優先。VRChat の表示言語に合わせる設定なら、それが次")]
         [Range(0, 3)]
         public int DefaultLanguage = Ja;
 
         [Tooltip("選んだ言語を、その人の保存データに残す")]
         public bool UsePersistence = true;
+
+        [Tooltip("まだ言語を選んだことが無い人は、VRChat の表示言語に合わせる(日本語・中国語・韓国語以外は English)")]
+        public bool FollowVRChatLanguage = true;
+
+        // 人が選んだ言語(保存データ)を当てたか。当てたあとは、VRChat の表示言語で上書きしない。
+        private bool _restoredChoice;
 
         [Tooltip("言語が変わったら、パネルを全部書き直してもらう窓口")]
         public UdonMediaController Controller;
@@ -428,6 +436,34 @@ namespace SmartMediaPlatform.World.Udon
             return "Language: " + LanguageName(Language);
         }
 
+        // ───────── 最初の言語 ─────────
+
+        void Start()
+        {
+            if (!FollowVRChatLanguage || _restoredChoice) return;
+
+            int language = LanguageOfVRChatCode(VRCPlayerApi.GetCurrentLanguage());
+            if (language >= 0) SetLanguage(language);
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.LanguagePickModel.LanguageOfVRChatCode"/> の写し。
+        /// 言語コード(en / ja / zh-CN …)からパネルの言語。コードが空なら -1(決めない)。
+        /// </summary>
+        public int LanguageOfVRChatCode(string code)
+        {
+            if (code == null) return -1;
+
+            string trimmed = code.Trim();
+            if (trimmed.Length < 2) return -1;
+
+            string head = trimmed.Substring(0, 2).ToLower();
+            if (head == "ja") return Ja;
+            if (head == "zh") return Zh;
+            if (head == "ko") return Ko;
+            return En;
+        }
+
         // ───────── 切り替える ─────────
 
         /// <summary>日本語 → English → 中文 → 한국어 → 日本語 …… と送る。選んだ言語は保存する。</summary>
@@ -455,7 +491,10 @@ namespace SmartMediaPlatform.World.Udon
 
             string code = PlayerData.GetString(player, StorageKey);
             int language = LanguageOfCode(code);
-            if (language >= 0) SetLanguage(language);
+            if (language < 0) return;
+
+            _restoredChoice = true;
+            SetLanguage(language);
         }
 
         private void Save()

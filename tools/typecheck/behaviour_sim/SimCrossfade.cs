@@ -1784,6 +1784,36 @@ public static class SimCrossfade
                 .GetMethod("EnsureLocalizer").Invoke(null, again) == (object)added, "2 回やっても増えない");
         });
 
+        Sim.Scenario("[言語] まだ選んでいない人は VRChat の表示言語で始まる。選んだ言語があればそちらが優先", () =>
+        {
+            string[] codes = { "ja", "en", "zh-CN", "zh-TW", "ko", "es", "fr-FR" };
+            int[] expected = { UdonLocalizer.Ja, UdonLocalizer.En, UdonLocalizer.Zh, UdonLocalizer.Zh,
+                               UdonLocalizer.Ko, UdonLocalizer.En, UdonLocalizer.En };
+            for (int i = 0; i < codes.Length; i++)
+            {
+                VRCPlayerApi.SimLanguage = codes[i];
+                var localizer = Make<UdonLocalizer>("Localizer" + i);
+                CallPrivate(localizer, "Start");
+                Equal(expected[i], localizer.Language, "VRChat が " + codes[i] + " なら " + localizer.LanguageName(expected[i]));
+            }
+
+            // 前に Language つまみで選んでいた(保存データを当てた)なら、VRChat の表示言語では上書きしない。
+            VRCPlayerApi.SimLanguage = "en";
+            var chosen = Make<UdonLocalizer>("Chosen");
+            chosen.SetLanguage(UdonLocalizer.Ko);
+            typeof(UdonLocalizer).GetField("_restoredChoice", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(chosen, true);
+            CallPrivate(chosen, "Start");
+            Equal(UdonLocalizer.Ko, chosen.Language, "選んだ言語(한국어)のまま");
+
+            // 合わせない設定なら、決めた既定の言語のまま。
+            var fixedOne = Make<UdonLocalizer>("Fixed");
+            fixedOne.FollowVRChatLanguage = false;
+            CallPrivate(fixedOne, "Start");
+            Equal(UdonLocalizer.Ja, fixedOne.Language, "合わせない設定なら日本語のまま");
+
+            VRCPlayerApi.SimLanguage = "ja";
+        });
+
         Sim.Scenario("[言語] 操作の結果や「…」の文字も、選んだ言語で出る", () =>
         {
             var w = Build(6, 60f, true, true);

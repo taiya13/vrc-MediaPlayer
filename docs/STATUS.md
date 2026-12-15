@@ -354,8 +354,11 @@ PCなら大抵の言語がそのまま出るはずだが、**Questでの表示�
   組み立てた文字は `UdonMediaPanel.LocalizedTexts/Keys` に登録し、言語が変わったら書き直す。
 - 置いてあるパネルは `Tools > … > パネルの言語切り替えを足す` で足せる(作り直し不要)。
 - 文字が枠に入るかは `ui_probe/runtime_text.py` の `check_i18n` が 4 言語で見る。
-  中国語は繁体字(台湾・香港向け)。簡体字にするなら表の列を差し替えるだけ。自動で VRChat の言語に合わせる機能は入れていない
-  (SDK の API を確認できていないため)。Unity 側の画面(Catalog Builder など)は日本語のまま。
+  中国語は繁体字(台湾・香港向け)。簡体字にするなら表の列を差し替えるだけ。Unity 側の画面(Catalog Builder など)は日本語のまま。
+- 最初の言語:保存してある選択 → 無ければ `VRCPlayerApi.GetCurrentLanguage()`(公式ドキュメントにある static、RFC 5646)。
+  頭 2 文字で ja / zh / ko、それ以外は English(`LanguagePickModel` → `UdonLocalizer.LanguageOfVRChatCode`)。
+  自動で決めた言語は保存しない(つまみを押したときだけ保存)。`OnLanguageChanged` は有志の資料にしか無く、
+  SDK に無いとコンパイルが通らなくなるので使っていない(途中で VRChat の言語を変えても追従しない)。
 
 ### 完了済み(参考)
 
