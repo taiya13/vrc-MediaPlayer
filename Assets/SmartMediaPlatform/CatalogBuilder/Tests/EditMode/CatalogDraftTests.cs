@@ -29,6 +29,50 @@ namespace SmartMediaPlatform.CatalogBuilder.Tests
             return draft;
         }
 
+        // ───────── 並びを確定する(2026-12-15)─────────
+
+        [Test]
+        public void ApplyOrderReordersTheItems()
+        {
+            var draft = Draft(Item("a", "A", "u1"), Item("b", "B", "u2"), Item("c", "C", "u3"));
+
+            Assert.IsTrue(draft.ApplyOrder(new[] { 2, 0, 1 }));
+            Assert.AreEqual("c", draft.GetAt(0).Id);
+            Assert.AreEqual("a", draft.GetAt(1).Id);
+            Assert.AreEqual("b", draft.GetAt(2).Id);
+        }
+
+        [Test]
+        public void ApplyOrderRefusesOrdersThatLoseOrDuplicateItems()
+        {
+            var draft = Draft(Item("a", "A", "u1"), Item("b", "B", "u2"), Item("c", "C", "u3"));
+
+            Assert.IsFalse(draft.ApplyOrder(new[] { 0, 1 }));
+            Assert.IsFalse(draft.ApplyOrder(new[] { 0, 0, 1 }));
+            Assert.IsFalse(draft.ApplyOrder(new[] { 0, 1, 3 }));
+            Assert.IsFalse(draft.ApplyOrder(null));
+            Assert.AreEqual("a", draft.GetAt(0).Id);
+            Assert.AreEqual(3, draft.Count);
+        }
+
+        [Test]
+        public void GenreSortGroupsGenresThenArtistsAndPutsBlankGenresLast()
+        {
+            var x = Item("x", "Zeta", "u1"); x.Genre = "hiphop"; x.Artist = "B";
+            var y = Item("y", "Alpha", "u2"); y.Genre = ""; y.Artist = "A";
+            var z = Item("z", "Beta", "u3"); z.Genre = "AOR"; z.Artist = "C";
+            var w = Item("w", "Alpha", "u4"); w.Genre = "HipHop"; w.Artist = "A";
+            var draft = Draft(x, y, z, w);
+
+            int[] order = CatalogSortOrder.Apply(draft.Items, new[] { 0, 1, 2, 3 }, CatalogSortOrder.Genre, false);
+            Assert.IsTrue(draft.ApplyOrder(order));
+
+            Assert.AreEqual("z", draft.GetAt(0).Id);   // AOR
+            Assert.AreEqual("w", draft.GetAt(1).Id);   // hiphop / A
+            Assert.AreEqual("x", draft.GetAt(2).Id);   // hiphop / B
+            Assert.AreEqual("y", draft.GetAt(3).Id);   // ジャンル無しは最後
+        }
+
         // ───────── 作りかけを許す ─────────
 
         [Test]

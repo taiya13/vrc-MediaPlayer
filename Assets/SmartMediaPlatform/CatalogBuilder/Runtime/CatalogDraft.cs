@@ -81,6 +81,32 @@ namespace SmartMediaPlatform.CatalogBuilder
             return true;
         }
 
+        /// <summary>
+        /// <b>中身を、渡した並びに入れ替える。</b>2026-12-15。
+        /// <paramref name="order"/> は「新しい順に、元の位置を並べたもの」
+        /// (<see cref="CatalogSortOrder.Apply"/> の結果をそのまま渡せる)。
+        /// 全部の位置がちょうど 1 回ずつ入っていなければ、何もせず false(曲が消えたり増えたりしないように)。
+        /// </summary>
+        public bool ApplyOrder(int[] order)
+        {
+            if (order == null || order.Length != _items.Count) return false;
+
+            var seen = new bool[_items.Count];
+            for (int i = 0; i < order.Length; i++)
+            {
+                int at = order[i];
+                if (at < 0 || at >= _items.Count || seen[at]) return false;
+                seen[at] = true;
+            }
+
+            var reordered = new List<CatalogDraftItem>(_items.Count);
+            for (int i = 0; i < order.Length; i++) reordered.Add(_items[order[i]]);
+
+            _items.Clear();
+            _items.AddRange(reordered);
+            return true;
+        }
+
         /// <summary>複製して真下に置く。似た項目を続けて作るときに使う。</summary>
         public int Duplicate(int index)
         {

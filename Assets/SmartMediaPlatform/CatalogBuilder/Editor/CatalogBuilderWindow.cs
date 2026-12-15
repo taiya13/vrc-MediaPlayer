@@ -639,12 +639,93 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
 
             EditorGUILayout.EndHorizontal();
 
-            if (_sortOrder != CatalogSortOrder.Manual)
+            if (_sortOrder != CatalogSortOrder.Manual || _sortDescending)
             {
                 EditorGUILayout.LabelField(
                     "並べ替えて表示中です。中身の順は変わっていません(手動順に戻せます)。",
                     EditorStyles.miniLabel);
+
+                if (GUILayout.Button("この並びをワールドの順番にする"))
+                {
+                    ApplyShownOrder();
+                }
             }
+
+            if (_orderBeforeApply != null)
+            {
+                if (GUILayout.Button("順番を元に戻す(直前の「この並びをワールドの順番にする」を取り消す)"))
+                {
+                    UndoAppliedOrder();
+                }
+            }
+        }
+
+        // ───────── 並びを確定する(2026-12-15)─────────
+
+        // 「この並びをワールドの順番にする」の直前の並び。1 回だけ元に戻せる。
+        private List<CatalogDraftItem> _orderBeforeApply;
+
+        /// <summary>
+        /// 表示している並び(絞り込みは無視して全部の曲)を、カタログの本当の順番にする。
+        /// ワールドの「すべての曲」の並びと、最初に流す曲が変わります。
+        /// </summary>
+        private void ApplyShownOrder()
+        {
+            var all = new int[_draft.Count];
+            for (int i = 0; i < all.Length; i++) all[i] = i;
+            int[] order = CatalogSortOrder.Apply(_draft.Items, all, _sortOrder, _sortDescending);
+
+            string label = CatalogSortOrder.Labels[_sortOrder] + (_sortDescending ? "(降順)" : "");
+            bool ok = EditorUtility.DisplayDialog(
+                "Catalog Builder",
+                "全 " + _draft.Count + " 曲を「" + label + "」の並びにします。\n"
+                + "ワールドの「すべての曲」の並びと、最初に流す曲が変わります。\n"
+                + (_filter.IsEmpty ? "" : "(絞り込みで隠れている曲も一緒に並べ替えます)\n")
+                + "\nすぐあとなら「順番を元に戻す」で戻せます。",
+                "並べ替える", "やめる");
+            if (!ok) return;
+
+            CatalogDraftItem selected = _draft.GetAt(_selected);
+            var before = new List<CatalogDraftItem>(_draft.Items);
+
+            if (!_draft.ApplyOrder(order)) return;
+
+            _orderBeforeApply = before;
+            _sortOrder = CatalogSortOrder.Manual;
+            _sortDescending = false;
+            _selected = IndexOfItem(selected);
+            MarkDirty();
+        }
+
+        private void UndoAppliedOrder()
+        {
+            List<CatalogDraftItem> before = _orderBeforeApply;
+            _orderBeforeApply = null;
+            if (before == null || before.Count != _draft.Count) return;
+
+            // 前の並びの 1 曲ずつが、いまどこにいるか。
+            var order = new int[before.Count];
+            for (int i = 0; i < before.Count; i++)
+            {
+                order[i] = IndexOfItem(before[i]);
+                if (order[i] < 0) return;   // その後に曲を消した。戻せない
+            }
+
+            CatalogDraftItem selected = _draft.GetAt(_selected);
+            if (!_draft.ApplyOrder(order)) return;
+
+            _selected = IndexOfItem(selected);
+            MarkDirty();
+        }
+
+        private int IndexOfItem(CatalogDraftItem item)
+        {
+            if (item == null) return -1;
+            for (int i = 0; i < _draft.Count; i++)
+            {
+                if (ReferenceEquals(_draft.GetAt(i), item)) return i;
+            }
+            return -1;
         }
 
         // ───────── チェックしたもの ─────────
@@ -1892,6 +1973,7 @@ namespace SmartMediaPlatform.CatalogBuilder.EditorTools
         {
             _draft = new CatalogDraft();
             _selected = -1;
+            _orderBeforeApply = null;
             _dirty = false;
             _importMessage = "";
             _selection.Clear();

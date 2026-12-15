@@ -17,6 +17,9 @@ namespace SmartMediaPlatform.CatalogBuilder
     /// 絞り込みと並べ替えは<b>そのまま重ねられます</b>。
     ///
     /// <b>取り込み元を問いません。</b>見るのは <see cref="CatalogDraftItem"/> だけです。
+    ///
+    /// 本当の順番にしたいときは、人が「この並びをワールドの順番にする」を押したときだけ
+    /// <see cref="CatalogDraft.ApplyOrder"/> へ渡します(2026-12-15。確認を出し、1 回だけ戻せる)。
     /// </summary>
     public static class CatalogSortOrder
     {
@@ -35,9 +38,12 @@ namespace SmartMediaPlatform.CatalogBuilder
         /// <summary>再生時間。</summary>
         public const int Duration = 4;
 
+        /// <summary>ジャンル。同じジャンルの中はチャンネル → 見出し順。空のジャンルは後ろ。2026-12-15。</summary>
+        public const int Genre = 5;
+
         public static readonly string[] Labels =
         {
-            "手動順", "公開日", "見出し", "チャンネル", "再生時間",
+            "手動順", "公開日", "見出し", "チャンネル", "再生時間", "ジャンル",
         };
 
         /// <summary>
@@ -112,6 +118,22 @@ namespace SmartMediaPlatform.CatalogBuilder
                 if (rightBlank) return -1;
 
                 return string.CompareOrdinal(left.PublishedAt, right.PublishedAt);
+            }
+
+            if (order == Genre)
+            {
+                // ジャンルが空のものは後ろへ(まだ決めていない曲が先頭に固まらないように)。
+                bool leftBlank = string.IsNullOrWhiteSpace(left.Genre);
+                bool rightBlank = string.IsNullOrWhiteSpace(right.Genre);
+                if (leftBlank != rightBlank) return leftBlank ? 1 : -1;
+
+                int genre = CompareText(left.Genre, right.Genre);
+                if (genre != 0) return genre;
+
+                int artist = CompareText(left.Artist, right.Artist);
+                if (artist != 0) return artist;
+
+                return CompareText(left.Title, right.Title);
             }
 
             if (order == Channel)
