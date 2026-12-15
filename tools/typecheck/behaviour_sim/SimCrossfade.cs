@@ -1707,6 +1707,110 @@ public static class SimCrossfade
             Equal("歌手2", w.Session.HomeArtist, "選んだ曲のアーティストが元になる");
         });
 
+        Sim.Scenario("[言語] パネルに Language つまみが付き、押すたびに 日本語 → English → 中文 → 한국어 と変わる", () =>
+        {
+            var root = new GameObject("I18nPanel");
+            var panel = SmartMediaPlatform.World.EditorTools.UdonMediaPanelBuilder.BuildWallPanel(root, "Panel");
+            Check(panel != null, "壁パネルを組める");
+
+            Transform tab = panel.transform.Find(SmartMediaPlatform.World.EditorTools.SmartMediaLanguageTool.TabName);
+            Check(tab != null, "右上に Language つまみがある");
+            Check(panel.LanguageLabel != null, "つまみの文字がパネルにつながっている");
+            Check(panel.LocalizedTexts != null && panel.LocalizedTexts.Length >= 10
+                  && panel.LocalizedKeys.Length == panel.LocalizedTexts.Length,
+                  "組み立てた文字が言葉の表と結びついている(" + (panel.LocalizedTexts == null ? 0 : panel.LocalizedTexts.Length) + " 個)");
+
+            UnityEngine.UI.Text search = null;
+            for (int i = 0; i < panel.LocalizedTexts.Length; i++)
+            {
+                if (panel.LocalizedKeys[i] == UdonLocalizer.KSearchPlaceholder) search = panel.LocalizedTexts[i];
+            }
+            Check(search != null && search.text == "曲名・チャンネル・ジャンルで探す", "検索欄の案内も登録されている");
+
+            var localizer = Make<UdonLocalizer>("Localizer");
+            localizer.UsePersistence = false;
+            panel.Localizer = localizer;
+
+            panel.Refresh();
+            Equal("Language: 日本語", panel.LanguageLabel.text, "最初は日本語");
+            Equal("曲を選んでください", panel.NowPlaying.TitleText.text, "日本語の表示");
+
+            panel.CycleLanguage();
+            Equal("Language: English", panel.LanguageLabel.text, "1 回押すと English");
+            Equal("Search by title, channel or genre", search.text, "組み立てた文字が英語になる");
+            Equal("Pick a song", panel.NowPlaying.TitleText.text, "見出しも英語になる");
+
+            panel.CycleLanguage();
+            Equal("Language: 中文(繁體)", panel.LanguageLabel.text, "2 回で中文");
+            Equal("以歌名、頻道、類型搜尋", search.text, "中国語(繁体字)になる");
+
+            panel.CycleLanguage();
+            Equal("Language: 한국어", panel.LanguageLabel.text, "3 回で한국어");
+            Equal("곡명·채널·장르로 검색", search.text, "韓国語になる");
+
+            panel.CycleLanguage();
+            Equal("Language: 日本語", panel.LanguageLabel.text, "4 回で日本語に戻る");
+            Equal("曲名・チャンネル・ジャンルで探す", search.text, "日本語に戻る");
+        });
+
+        Sim.Scenario("[言語] 置いてあるパネルにメニューで足せる。2 回やっても増えない", () =>
+        {
+            var root = new GameObject("PlacedPanel");
+            var panel = SmartMediaPlatform.World.EditorTools.UdonMediaPanelBuilder.BuildWallPanel(root, "Panel");
+
+            SmartMediaPlatform.World.EditorTools.SmartMediaLanguageTool.SetUp(panel);
+            SmartMediaPlatform.World.EditorTools.SmartMediaLanguageTool.SetUp(panel);
+
+            int tabs = 0;
+            for (int i = 0; i < panel.transform.childCount; i++)
+            {
+                if (panel.transform.GetChild(i).name == SmartMediaPlatform.World.EditorTools.SmartMediaLanguageTool.TabName) tabs++;
+            }
+            Equal(1, tabs, "つまみは 1 つだけ");
+            Check(panel.LanguageLabel != null, "つまみの文字はつながったまま");
+
+            var w = Build(4, 60f, true, true);
+            var core = Make<UdonSmartMediaPlayer>("SmartMediaPlayer");
+            core.Session = w.Session;
+            core.Controller = w.Controller;
+
+            object[] args = { core, false };
+            var added = typeof(SmartMediaPlatform.World.EditorTools.SmartMediaLanguageTool)
+                .GetMethod("EnsureLocalizer").Invoke(null, args) as UdonLocalizer;
+            Check(added != null && core.Localizer == added, "本体に言葉の部品が足される");
+            Check(added != null && added.Controller == w.Controller, "言語が変わったらパネルを書き直してもらえる");
+            object[] again = { core, false };
+            Check(typeof(SmartMediaPlatform.World.EditorTools.SmartMediaLanguageTool)
+                .GetMethod("EnsureLocalizer").Invoke(null, again) == (object)added, "2 回やっても増えない");
+        });
+
+        Sim.Scenario("[言語] 操作の結果や「…」の文字も、選んだ言語で出る", () =>
+        {
+            var w = Build(6, 60f, true, true);
+            var localizer = Make<UdonLocalizer>("Localizer");
+            localizer.UsePersistence = false;
+            w.Options.Localizer = localizer;
+            w.Options.UrlStatus = Make<UnityEngine.UI.Text>("UrlStatus");
+            w.Options.UrlField = new GameObject("UrlField").AddComponent<VRC.SDK3.Components.VRCUrlInputField>();
+
+            w.Options.PlayUrl();
+            Equal("URL を入れてください", w.Options.UrlStatus.text, "日本語");
+
+            localizer.SetLanguage(UdonLocalizer.En);
+            w.Options.PlayUrl();
+            Equal("Please enter a URL", w.Options.UrlStatus.text, "英語");
+            Equal("Repeat: off", w.Options.RepeatLabelText(), "繰り返しの文字も英語");
+
+            localizer.SetLanguage(UdonLocalizer.Ko);
+            w.Options.CycleSleep();
+            Equal("취침 타이머: 15분 남음", w.Options.SleepLabelText(), "差し込みのある文も、その言語の語順で出る");
+
+            Equal("한국어", localizer.LanguageName(localizer.Language), "言語の名前");
+            Equal(UdonLocalizer.KTabRelated, localizer.KeyOfJa("おすすめ"), "日本語から番号を引ける");
+            Equal("추천", localizer.FromJa("おすすめ"), "日本語の文を言い換えられる(おすすめの理由・タブの名前)");
+            Equal("曲名不明", localizer.FromJa("曲名不明"), "表に無い文はそのまま");
+        });
+
         Sim.Scenario("[ジャンル] おすすめで次を選ぶとき、できるだけいまの曲と同じジャンルが続く", () =>
         {
             var w = Build(16, 60f, true, true);

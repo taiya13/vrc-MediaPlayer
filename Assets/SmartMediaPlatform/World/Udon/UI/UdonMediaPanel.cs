@@ -89,6 +89,22 @@ namespace SmartMediaPlatform.World.Udon.UI
         [Tooltip("開け閉てする入れ物。必ず「子」を指すこと(このパネル自身は不可)。空なら開きっぱなし")]
         public GameObject Body;
 
+        [Header("言葉(2026-12-15)")]
+        [Tooltip("パネルの言葉。空なら Core から")]
+        public UdonLocalizer Localizer;
+
+        [Tooltip("右上の「Language」つまみの文字")]
+        public Text LanguageLabel;
+
+        [Tooltip("組み立てたときから変わらない文字(見出し・ボタン・入力欄の案内)。言語が変わったら書き直す")]
+        public Text[] LocalizedTexts;
+
+        [Tooltip("上の文字それぞれの、言葉の表の番号(UdonLocalizer.K…)")]
+        public int[] LocalizedKeys;
+
+        // いま固定の文字を書いてある言語(-1 = まだ書いていない)。
+        private int _appliedLanguage = -1;
+
         private bool _bound;
         private float _nextRefresh;
         private string _status = "";
@@ -125,6 +141,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (Core != null)
             {
+                if (Localizer == null) Localizer = Core.Localizer;
                 if (Controller == null) Controller = Core.Controller;
                 if (Session == null) Session = Core.Session;
                 if (Store == null) Store = Core.Store;
@@ -218,6 +235,8 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (Tabs != null) Tabs.EnsureInitialized();
 
+            DistributeLocalizer();
+
             if (TitleLabel != null && PanelName.Length > 0) TitleLabel.text = PanelName;
 
             // 操作のたびに Refresh を送ってもらう。
@@ -260,6 +279,89 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Cards != null && Cards.gameObject.activeInHierarchy) Cards.Refresh();
 
             if (StatusText != null && StatusText.text != _status) StatusText.text = _status;
+
+            ApplyLanguage();
+        }
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        /// <summary>右上の「Language」つまみ。押した人の手元だけ、次の言語へ送る(同期しない)。</summary>
+        public void CycleLanguage()
+        {
+            EnsureBound();
+            if (Localizer == null) return;
+
+            Localizer.CycleLanguage();
+
+            // 前の言語で書いた結果の行は、もう読めないかもしれないので消す。
+            SetStatus("");
+            Refresh();
+        }
+
+        /// <summary>中の表示と、プレイヤー側の部品にも、言葉の表を渡す。</summary>
+        private void DistributeLocalizer()
+        {
+            if (Localizer == null) return;
+
+            if (NowPlaying != null && NowPlaying.Localizer == null) NowPlaying.Localizer = Localizer;
+            if (Transport != null)
+            {
+                if (Transport.Localizer == null) Transport.Localizer = Localizer;
+                if (Transport.Options != null && Transport.Options.Localizer == null) Transport.Options.Localizer = Localizer;
+            }
+            if (Lists != null)
+            {
+                for (int i = 0; i < Lists.Length; i++)
+                {
+                    UdonMediaListView list = Lists[i];
+                    if (list == null) continue;
+                    if (list.Localizer == null) list.Localizer = Localizer;
+                    if (list.Shelf != null && list.Shelf.Localizer == null) list.Shelf.Localizer = Localizer;
+                    if (list.Profile != null && list.Profile.Localizer == null) list.Profile.Localizer = Localizer;
+                }
+            }
+            if (Cards != null && Cards.Localizer == null) Cards.Localizer = Localizer;
+            if (Tabs != null && Tabs.Localizer == null) Tabs.Localizer = Localizer;
+
+            // 再生できなかった理由と「操作できる人」は、プレイヤー側が文を作る。
+            if (Controller != null && Controller.Sync != null && Controller.Sync.Localizer == null)
+            {
+                Controller.Sync.Localizer = Localizer;
+            }
+            if (Core != null)
+            {
+                if (Core.Backend != null && Core.Backend.Localizer == null) Core.Backend.Localizer = Localizer;
+                if (Core.BackendB != null && Core.BackendB.Localizer == null) Core.BackendB.Localizer = Localizer;
+            }
+            if (Localizer.Controller == null) Localizer.Controller = Controller;
+        }
+
+        /// <summary>言語が変わっていたら、組み立てたときから変わらない文字を書き直す。</summary>
+        private void ApplyLanguage()
+        {
+            if (Localizer == null) return;
+
+            int language = Localizer.Language;
+            if (LanguageLabel != null)
+            {
+                string label = Localizer.LanguageButtonLabel();
+                if (LanguageLabel.text != label) LanguageLabel.text = label;
+            }
+
+            if (language == _appliedLanguage) return;
+            _appliedLanguage = language;
+
+            if (LocalizedTexts == null || LocalizedKeys == null) return;
+
+            int count = LocalizedTexts.Length < LocalizedKeys.Length ? LocalizedTexts.Length : LocalizedKeys.Length;
+            for (int i = 0; i < count; i++)
+            {
+                Text target = LocalizedTexts[i];
+                if (target == null) continue;
+
+                string text = Localizer.T(LocalizedKeys[i]);
+                if (target.text != text) target.text = text;
+            }
         }
 
         /// <summary>状態の 1 行を差し替える。中の表示から呼ばれる。</summary>

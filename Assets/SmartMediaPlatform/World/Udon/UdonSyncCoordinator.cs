@@ -49,6 +49,34 @@ namespace SmartMediaPlatform.World.Udon
     [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class UdonSyncCoordinator : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         /// <summary>誰でも操作できる(押した人が持ち主になる)。</summary>
         public const int AccessEveryone = 0;
 
@@ -247,18 +275,18 @@ namespace SmartMediaPlatform.World.Udon
         /// <summary>「…」のボタンに出す文字。</summary>
         public string AccessLabel()
         {
-            if (!Enabled) return "操作できる人:同期なし";
-            if (AccessPolicy == AccessMasterOnly) return "操作できる人:マスターだけ";
-            if (AccessPolicy == AccessOwnerOnly) return "操作できる人:いまの操作者だけ";
-            return "操作できる人:誰でも";
+            if (!Enabled) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessNoSync, "操作できる人:同期なし");
+            if (AccessPolicy == AccessMasterOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessMaster, "操作できる人:マスターだけ");
+            if (AccessPolicy == AccessOwnerOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessOwner, "操作できる人:いまの操作者だけ");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessEveryone, "操作できる人:誰でも");
         }
 
-        /// <summary>操作できないときに画面へ出す理由。</summary>
+        /// <summary>操作できないときに画面へ出す理由(句点まで入っている。2026-12-15)。</summary>
         public string DenyReason()
         {
-            if (AccessPolicy == AccessMasterOnly) return "いまはマスターだけが操作できます";
-            if (AccessPolicy == AccessOwnerOnly) return "いまは別の人が操作しています";
-            return "いまは操作できません";
+            if (AccessPolicy == AccessMasterOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyMaster, "いまはマスターだけが操作できます。");
+            if (AccessPolicy == AccessOwnerOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyOwner, "いまは別の人が操作しています。");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyGeneric, "いまは操作できません。");
         }
 
         /// <summary>

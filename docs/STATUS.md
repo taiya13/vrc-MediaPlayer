@@ -338,6 +338,25 @@ PCなら大抵の言語がそのまま出るはずだが、**Questでの表示�
   `UdonFallbackAudio.Owner.Fallback` が自分でないほうは黙るので二重には鳴らない。部屋の追加スピーカーからは BGM は出ない。
 - 未対応:持ち主の動画が失敗している間、持ち主はシークできない。読み込み中のまま固まる(エラーが来ない)場合は対象外。
 
+### Catalog Builder:並びをワールドの順番にする(2026-12-15、実機未確認)
+
+並べ替え(表示だけ)に「ジャンル」を追加。並べ替えて表示中に「この並びをワールドの順番にする」(確認あり、直後なら元に戻せる)。
+`CatalogDraft.ApplyOrder` は全部の曲がちょうど 1 回ずつ入った並びだけ受け付ける。
+
+### パネルの多言語(日本語・英語・中国語(繁体字)・韓国語)(2026-12-15、実機未確認)
+
+- **表の正本は `tools/i18n/panel_text.py`**。直したら `python3 tools/i18n/panel_text.py` で
+  `UdonLocalizer.cs`(U#)と `Editor/PanelTextTable.cs` を作り直す(手で直さない)。
+- `UdonLocalizer`(同期しない):見る人ごとに言語を持ち、PlayerData(`SmartMediaPlatform.Language`)に残す。
+  各部品は `Tr(K…, "予備の日本語")` で引く(Localizer が無ければ日本語のまま)。予備の日本語は表と一致していることを確認済み。
+  おすすめの理由(別アセンブリ)とタブの固定名は `FromJa` で言い換える。
+- パネルの右上の外に「Language」つまみ(別 Canvas、`SmartMediaLanguageTool.EnsureLanguageTab`)。中の並びは変えない。
+  組み立てた文字は `UdonMediaPanel.LocalizedTexts/Keys` に登録し、言語が変わったら書き直す。
+- 置いてあるパネルは `Tools > … > パネルの言語切り替えを足す` で足せる(作り直し不要)。
+- 文字が枠に入るかは `ui_probe/runtime_text.py` の `check_i18n` が 4 言語で見る。
+  中国語は繁体字(台湾・香港向け)。簡体字にするなら表の列を差し替えるだけ。自動で VRChat の言語に合わせる機能は入れていない
+  (SDK の API を確認できていないため)。Unity 側の画面(Catalog Builder など)は日本語のまま。
+
 ### 完了済み(参考)
 
 - #1 重ねない方式のフェード

@@ -518,6 +518,12 @@ namespace SmartMediaPlatform.World.EditorTools
             }
             if (_needsCompile) return root;
 
+            // ── パネルの言葉(日本語・英語・中国語・韓国語。2026-12-15)
+            var localizerObject = Child(root, "Localizer");
+            var localizer = Add<UdonLocalizer>(localizerObject);
+            if (localizer != null) localizer.Controller = controller;
+            if (_needsCompile) return root;
+
             // ── 根っこ(配線だけ)
             var smartPlayer = Add<UdonSmartMediaPlayer>(root);
             if (smartPlayer != null)
@@ -536,6 +542,7 @@ namespace SmartMediaPlatform.World.EditorTools
                 smartPlayer.FaderB = faderB;
                 smartPlayer.Playlists = playlists;
                 smartPlayer.Fallback = fallback;
+                smartPlayer.Localizer = localizer;
             }
             if (fallback != null) fallback.Owner = smartPlayer;
 

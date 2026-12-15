@@ -77,6 +77,7 @@ namespace UnityEditor
     {
         public static void RecordObject(UnityEngine.Object o, string name) { }
         public static void RegisterCreatedObjectUndo(UnityEngine.Object o, string name) { }
+        public static void RegisterFullObjectHierarchyUndo(UnityEngine.Object o, string name) { }
         public static T AddComponent<T>(GameObject go) where T : Component { return default(T); }
         public static Component AddComponent(GameObject go, Type type) { return null; }
         public static void DestroyObjectImmediate(UnityEngine.Object o) { }

@@ -2110,6 +2110,9 @@ namespace SmartMediaPlatform.World.EditorTools
                 if (panel.Lists[i] != null) panel.Lists[i].Panel = panel;
             }
 
+            // ── 言語切り替え(2026-12-15):右上の「Language」つまみと、言い換える文字の登録。
+            SmartMediaLanguageTool.SetUp(panel);
+
             // ── 「…」シートは<b>いちばん最後に描く</b>(Phase8-2)。
             if (transport != null && transport.MoreSheet != null)
             {

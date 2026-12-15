@@ -30,6 +30,34 @@ namespace SmartMediaPlatform.World.Udon
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonPlayerOptions : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         [Header("つなぎ先")]
         public UdonPlayerSession Session;
 
@@ -167,14 +195,14 @@ namespace SmartMediaPlatform.World.Udon
             VRCUrl url = ReadUrl();
             if (url == null)
             {
-                SetStatus("URL を入れてください");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KEnterUrl, "URL を入れてください"));
                 return;
             }
 
             if (!BeginControl()) return;
 
-            if (Shared().StartExternal(url)) SetStatus("URL の動画を再生します");
-            else SetStatus("再生できませんでした");
+            if (Shared().StartExternal(url)) SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlPlaying, "URL の動画を再生します"));
+            else SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlayFailed, "再生できませんでした"));
 
             EndControl();
         }
@@ -187,7 +215,7 @@ namespace SmartMediaPlatform.World.Udon
             VRCUrl url = ReadUrl();
             if (url == null)
             {
-                SetStatus("URL を入れてください");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KEnterUrl, "URL を入れてください"));
                 return;
             }
 
@@ -197,12 +225,12 @@ namespace SmartMediaPlatform.World.Udon
             int check = shared.CheckAddExternal(url.Get());
             if (check == AddDuplicate)
             {
-                SetStatus("この URL はもう再生予定に入っています");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlDuplicate, "この URL はもう再生予定に入っています"));
                 return;
             }
             if (check == AddFull)
             {
-                SetStatus("URL はこれ以上積めません(" + ExternalCapacity + " 件まで)");
+                SetStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlFull, "URL はこれ以上積めません({0} 件まで)", "" + ExternalCapacity));
                 return;
             }
 
@@ -210,7 +238,7 @@ namespace SmartMediaPlatform.World.Udon
 
             shared.AddExternal(url);
 
-            SetStatus("URL を再生予定に入れました(URL " + shared.ExternalCount + " 件)");
+            SetStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlQueued, "URL を再生予定に入れました(URL {0} 件)", "" + shared.ExternalCount));
 
             EndControl();
         }
@@ -533,9 +561,9 @@ namespace SmartMediaPlatform.World.Udon
 
         public string RepeatLabelText()
         {
-            if (RepeatMode == RepeatOne) return "繰り返し:1 曲";
-            if (RepeatMode == RepeatQueue) return "繰り返し:再生予定";
-            return "繰り返し:切";
+            if (RepeatMode == RepeatOne) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRepeatOne, "繰り返し:1 曲");
+            if (RepeatMode == RepeatQueue) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRepeatQueue, "繰り返し:再生予定");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRepeatOff, "繰り返し:切");
         }
 
         /// <summary>いまの設定を Session へ映す。</summary>
@@ -562,17 +590,17 @@ namespace SmartMediaPlatform.World.Udon
         {
             if (Sync == null || !Sync.Enabled)
             {
-                SetStatus("同期していないので、切り替えるものがありません");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KNoSyncSwitch, "同期していないので、切り替えるものがありません"));
                 return;
             }
 
             if (!Sync.IsLocalMaster())
             {
-                SetStatus("操作できる人を変えられるのは、マスターだけです");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KMasterOnlySwitch, "操作できる人を変えられるのは、マスターだけです"));
                 return;
             }
 
-            if (Sync.CycleAccessPolicy()) SetStatus(Sync.AccessLabel() + " にしました");
+            if (Sync.CycleAccessPolicy()) SetStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessChanged, "{0} にしました", Sync.AccessLabel()));
             RefreshLabels();
         }
 
@@ -603,13 +631,13 @@ namespace SmartMediaPlatform.World.Udon
 
         public string SleepLabelText()
         {
-            if (SleepMinutes == SleepAfterTrack) return "おやすみ:この曲で";
-            if (SleepMinutes <= 0) return "おやすみ:切";
+            if (SleepMinutes == SleepAfterTrack) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSleepTrack, "おやすみ:この曲で");
+            if (SleepMinutes <= 0) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSleepOff, "おやすみ:切");
 
             int remain = Mathf.CeilToInt((_sleepDeadline - Time.time) / 60f);
             if (remain < 0) remain = 0;
 
-            return "おやすみ:あと " + remain + " 分";
+            return Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSleepLeft, "おやすみ:あと {0} 分", "" + remain);
         }
 
         /// <summary>
@@ -669,7 +697,7 @@ namespace SmartMediaPlatform.World.Udon
             // 誰が操作できるかは、マスターが切り替えると同期で変わるので、書き直しのたびに合わせる。
             if (AccessLabel != null)
             {
-                string access = Sync != null ? Sync.AccessLabel() : "操作できる人:同期なし";
+                string access = Sync != null ? Sync.AccessLabel() : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessNoSync, "操作できる人:同期なし");
                 if (AccessLabel.text != access) AccessLabel.text = access;
             }
         }

@@ -26,6 +26,34 @@ namespace SmartMediaPlatform.World.Udon.UI
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonTransportView : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         [Header("つなぎ先(UdonMediaPanel が自動で入れる)")]
         [Tooltip("操作を伝える窓口")]
         public UdonMediaController Controller;
@@ -82,7 +110,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Controller == null || !Accept(0)) return;
 
             Controller.TogglePlayPause();
-            Report(Controller.LastResult, "再生 / 一時停止");
+            Report(Controller.LastResult, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActPlayPause, "再生 / 一時停止"));
         }
 
         public void Play()
@@ -90,7 +118,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Controller == null || !Accept(1)) return;
 
             Controller.Play();
-            Report(Controller.LastResult, "再生");
+            Report(Controller.LastResult, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActPlay, "再生"));
         }
 
         public void Next()
@@ -98,7 +126,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Controller == null || !Accept(2)) return;
 
             Controller.Next();
-            Report(Controller.LastResult, "次へ");
+            Report(Controller.LastResult, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActNext, "次へ"));
         }
 
         public void Previous()
@@ -106,7 +134,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Controller == null || !Accept(3)) return;
 
             Controller.Previous();
-            Report(Controller.LastResult, "前へ");
+            Report(Controller.LastResult, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActPrevious, "前へ"));
         }
 
         public void Stop()
@@ -114,7 +142,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Controller == null || !Accept(4)) return;
 
             Controller.Stop();
-            Report(Controller.LastResult, "停止");
+            Report(Controller.LastResult, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActStop, "停止"));
         }
 
         public void ClearUpcoming()
@@ -122,7 +150,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Controller == null || !Accept(5)) return;
 
             Controller.ClearUpcoming();
-            Report(Controller.LastResult, "再生予定の掃除");
+            Report(Controller.LastResult, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActClearQueue, "再生予定の掃除"));
         }
 
         // ───────── 音量 ─────────
@@ -161,7 +189,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (PlayPauseLabel != null)
             {
                 bool playing = Session != null && Session.IsPlaying;
-                string label = playing ? PauseLabel : PlayLabel;
+                string label = playing ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPauseLabel, PauseLabel) : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlayLabel, PlayLabel);
                 if (PlayPauseLabel.text != label) PlayPauseLabel.text = label;
             }
 
@@ -214,7 +242,7 @@ namespace SmartMediaPlatform.World.Udon.UI
         private void AfterVolumeChanged()
         {
             RefreshVolume();
-            if (Screen != null) Report(true, "音量 " + Percent(Screen.Volume));
+            if (Screen != null && Panel != null) Panel.SetStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KVolume, "音量 {0}", Percent(Screen.Volume)));
         }
 
         private void RefreshVolume()
@@ -223,7 +251,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (VolumeText != null)
             {
-                string label = "音量 " + Percent(Screen.Volume);
+                string label = Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KVolume, "音量 {0}", Percent(Screen.Volume));
                 if (VolumeText.text != label) VolumeText.text = label;
             }
 
@@ -253,13 +281,13 @@ namespace SmartMediaPlatform.World.Udon.UI
                 return;
             }
 
-            Panel.SetStatus(ok ? what + " しました。" : what + " できませんでした。");
+            Panel.SetStatus(ok ? Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KDone, "{0}しました。", what) : Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KFail, "{0}できませんでした。", what));
         }
 
         private string DenyMessage()
         {
-            if (Controller == null || Controller.Sync == null) return "いまは操作できません。";
-            return Controller.Sync.DenyReason() + "。";
+            if (Controller == null || Controller.Sync == null) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyGeneric, "いまは操作できません。");
+            return Controller.Sync.DenyReason();
         }
     }
 }

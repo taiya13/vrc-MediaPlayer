@@ -18,6 +18,34 @@ namespace SmartMediaPlatform.World.Udon.UI
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonNowPlayingView : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         [Header("つなぎ先(UdonMediaPanel が自動で入れる)")]
         [Tooltip("表示するもとの状態")]
         public UdonPlayerSession Session;
@@ -94,7 +122,7 @@ namespace SmartMediaPlatform.World.Udon.UI
         public string ExhaustedLabel = "次がありません";
         public string LoadingLabel = "読み込み中…";
         public string ErrorLabel = "再生エラー";
-        public string FallbackLabel = "BGM を流しています";
+        public string FallbackLabel = "BGM 再生中";
         public string FallbackScreenLabel = "動画を再生できないため、BGM を流しています";
         public string ExternalTitle = "URL の動画";
 
@@ -230,7 +258,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (!Session.HasCurrent)
             {
-                ShowNothing(Session.IsExhausted ? ExhaustedLabel : StoppedLabel);
+                ShowNothing(Session.IsExhausted ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KExhausted, ExhaustedLabel) : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KStopped, StoppedLabel));
                 ShowScreenMessage("");
                 return;
             }
@@ -239,7 +267,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             {
                 // ── URL の動画。題名は動画プレイヤーから取れないので、
                 //    見出しは決まった文言にして、2 行目に URL そのものを出します。
-                SetText(TitleText, ExternalTitle);
+                SetText(TitleText, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KExternalTitle, ExternalTitle));
                 SetText(ArtistText, Session.ExternalLabel);
                 ShowGenre("");
             }
@@ -253,13 +281,13 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             // Phase7-3 から QueueCount は「これから流すもの」だけの数。
             // 鳴っているものは入っていないので、引き算は要らない。
-            SetText(QueueCountText, "次 " + Session.QueueCount + " 件");
+            SetText(QueueCountText, Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KNextCount, "次 {0} 件", "" + Session.QueueCount));
 
             UdonVideoBackend backend = ResolveBackend();
 
             if (backend == null)
             {
-                SetText(StateText, Session.IsPlaying ? PlayingLabel : PausedLabel);
+                SetText(StateText, Session.IsPlaying ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlaying, PlayingLabel) : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPaused, PausedLabel));
                 SetText(TimeText, "--:-- / " + Duration(current));
                 SetText(RemainingText, "");
                 SetFill(0f);
@@ -282,13 +310,15 @@ namespace SmartMediaPlatform.World.Udon.UI
             bool fallback = Fallback != null && Fallback.IsActive && Session.IsPlaying;
 
             SetText(StateText, fallback
-                ? FallbackLabel
-                : (failed ? ErrorLabel : (loading ? LoadingLabel : (Session.IsPlaying ? "" : PausedLabel))));
+                ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KFallbackState, FallbackLabel)
+                : (failed ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlayError, ErrorLabel)
+                          : (loading ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KLoading, LoadingLabel)
+                                     : (Session.IsPlaying ? "" : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPaused, PausedLabel)))));
 
             // 画面の真ん中にも出す。何も無ければ消える。
             ShowScreenMessage(fallback
-                ? FallbackScreenLabel
-                : (failed ? backend.ErrorMessage() : (loading ? LoadingLabel : "")));
+                ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KFallbackScreen, FallbackScreenLabel)
+                : (failed ? backend.ErrorMessage() : (loading ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KLoading, LoadingLabel) : "")));
 
             // エラーになった瞬間だけ、理由をパネルの結果の行に残す(画面を見ていなくても分かるように)。
             if (failed && !_errorReported)
@@ -314,8 +344,8 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (KickerText == null) return;
 
             string label = Session != null && Session.IsArtistScoped
-                ? Session.ArtistScope + " だけ流しています"
-                : KickerLabel;
+                ? Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KArtistOnlyKicker, "{0} だけ流しています", Session.ArtistScope)
+                : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KKicker, KickerLabel);
 
             SetText(KickerText, label);
         }
@@ -330,7 +360,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
         private void ShowNothing(string state)
         {
-            SetText(TitleText, NothingLabel);
+            SetText(TitleText, Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KNothing, NothingLabel));
             SetText(ArtistText, "");
             SetText(TimeText, "--:-- / --:--");
             SetText(RemainingText, "");
@@ -373,7 +403,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             float rest = length - elapsed;
             if (rest < 0f) rest = 0f;
 
-            return "残り " + FormatSeconds(rest);
+            return Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KRemaining, "残り {0}", FormatSeconds(rest));
         }
 
         /// <summary>
@@ -395,7 +425,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             string owner = Sync.OwnerName();
             string label = owner.Length == 0
                 ? ""
-                : (Sync.IsOwner() ? "操作中: あなた" : "操作中: " + owner);
+                : (Sync.IsOwner() ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSyncYou, "操作中: あなた") : Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSyncOther, "操作中: {0}", owner));
 
             SetText(SyncText, label);
         }
