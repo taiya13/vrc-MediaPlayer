@@ -119,8 +119,8 @@ function filesFor(catalog, existingGuid, scriptGuid, existingSidecar) {
 }
 
 // Unity の Catalogs にあるカタログを読み込んで、いまのリストと置き換える。
-async function importCatalog(name) {
-  const files = await readCatalogFiles(folder, name);
+// files は { asset, backup, guid }(ファイルの中身)。フォルダから読んでも、ドロップされても同じ。
+async function importCatalog(name, files) {
   const { entries, error } = parseCatalogAsset(files.asset);
   if (!entries) return say(error, false);
 
@@ -144,6 +144,44 @@ async function importCatalog(name) {
   say("「" + name + "」を読み込みました(" + catalog.items.length + " 曲)。"
     + (notYouTube ? "YouTube 以外の " + notYouTube + " 曲は、曲の終わりを記録できませんが、書き出すときはそのまま残します。" : "")
     + (duplicates ? "ID が重なっていた " + duplicates + " 行は読み込んでいません(Unity も読みません)。" : ""), true);
+}
+
+async function restoreBackup(text) {
+  const { catalog, error, skipped } = parseBackup(text);
+  if (!catalog) return say(error, false);
+
+  const current = await loadCatalog();
+  if (current.items.length > 0
+      && !confirm("いまのリスト(" + current.items.length + " 曲)を、予備の " + catalog.items.length + " 曲で置き換えますか?")) return;
+  await saveCatalog(catalog);
+  say("予備から戻しました。" + (skipped ? "読めなかった行が " + skipped + " 行ありました。" : ""), true);
+}
+
+// 落とされたファイルを見分ける。.asset があればカタログとして読み込み、同じ名前の .browser.json・.asset.meta も使う。
+// .browser.json だけなら予備として戻す。
+async function importDropped(files) {
+  const byName = new Map(files.map((file) => [file.name, file]));
+  const assets = files.filter((file) => file.name.endsWith(".asset"));
+
+  if (assets.length > 1) return say("カタログ(.asset)は 1 つずつ落としてください。", false);
+  if (assets.length === 1) {
+    const name = assets[0].name.slice(0, -".asset".length);
+    const problem = checkCatalogName(name);
+    if (problem) return say("ファイル名をカタログの名前にできません: " + problem, false);
+
+    const text = async (fileName) => (byName.has(fileName) ? byName.get(fileName).text() : "");
+    const meta = /^guid:\s*([0-9a-fA-F]{32})\s*$/m.exec(await text(name + ".asset.meta"));
+    return importCatalog(name, {
+      asset: await assets[0].text(),
+      backup: await text(name + ".browser.json"),
+      guid: meta ? meta[1].toLowerCase() : "",
+    });
+  }
+
+  const backup = files.find((file) => file.name.endsWith(".browser.json"));
+  if (backup) return restoreBackup(await backup.text());
+
+  say("読み込めるのは、カタログの .asset か、予備の .browser.json です。", false);
 }
 
 function showFolder() {
@@ -223,7 +261,8 @@ async function start() {
   $("import").addEventListener("click", async () => {
     try {
       if (!(await ensurePermission(folder))) return say("フォルダの読み取りが許可されませんでした。", false);
-      await importCatalog($("import-name").value);
+      const name = $("import-name").value;
+      await importCatalog(name, await readCatalogFiles(folder, name));
     } catch (error) {
       say("読み込めませんでした: " + (error.message || error), false);
     }
@@ -246,15 +285,25 @@ async function start() {
   $("restore-file").addEventListener("change", async () => {
     const file = $("restore-file").files[0];
     $("restore-file").value = "";
-    if (!file) return;
+    if (file) await restoreBackup(await file.text());
+  });
 
-    const { catalog, error, skipped } = parseBackup(await file.text());
-    if (!catalog) return say(error, false);
-
-    const current = await loadCatalog();
-    if (!confirm("いまのリスト(" + current.items.length + " 曲)を、予備の " + catalog.items.length + " 曲で置き換えますか?")) return;
-    await saveCatalog(catalog);
-    say("予備から戻しました。" + (skipped ? "読めなかった行が " + skipped + " 行ありました。" : ""), true);
+  // ファイルをページに落としたら読み込む。ブラウザが落としたファイルを開いてしまわないよう、ページ全体で受ける。
+  window.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    $("drop").classList.add("over");
+  });
+  window.addEventListener("dragleave", (event) => {
+    if (!event.relatedTarget) $("drop").classList.remove("over");
+  });
+  window.addEventListener("drop", async (event) => {
+    event.preventDefault();
+    $("drop").classList.remove("over");
+    try {
+      await importDropped([...event.dataTransfer.files]);
+    } catch (error) {
+      say("読み込めませんでした: " + (error.message || error), false);
+    }
   });
 
   onCatalogChanged((catalog) => {

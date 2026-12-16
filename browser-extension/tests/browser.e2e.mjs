@@ -343,6 +343,48 @@ try {
     assert.match((await readBack()).asset, /Title: "Radio in Unity"/);
   });
 
+  await step("ファイルをドラッグ&ドロップすると読み込み、.browser.json だけなら予備から戻す", async () => {
+    const drop = (files) => manager.evaluate(async (files) => {
+      document.querySelector("#export-message").textContent = "";
+      const transfer = new DataTransfer();
+      for (const [name, text] of files) transfer.items.add(new File([text], name));
+      window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    }, files);
+    const message = async () => {
+      await manager.waitForFunction(() => document.querySelector("#export-message").textContent !== "", null, { polling: 100 });
+      return manager.locator("#export-message").textContent();
+    };
+
+    const asset = [
+      "%YAML 1.1", "%TAG !u! tag:unity3d.com,2011:", "--- !u!114 &11400000", "MonoBehaviour:",
+      "  m_Name: chill", "  _entries:",
+      "  - Id: song-1", "    Title: Who I Am", "    Artist: Yellow Bucks", "    Type: 2", "    Genre: hiphop",
+      "    Tags: []", "    Url: https://www.youtube.com/watch?v=abcdefghijk", "    DurationSeconds: 79", "    RelatedIds: []", "",
+    ].join("\n");
+    const backup = JSON.stringify({
+      format: "smp-browser-catalog", version: 2, name: "chill", guids: {},
+      items: [{ id: "song-1", videoId: "abcdefghijk", songEndSeconds: 76.3, videoSecondsAtMark: 79 }],
+    });
+
+    await drop([["chill.asset", asset], ["chill.browser.json", backup], ["chill.asset.meta", "guid: " + "dd".repeat(16) + "\n"]]);
+    assert.match(await message(), /「chill」を読み込みました\(1 曲\)/);
+    const stored = await manager.evaluate(async () => (await chrome.storage.local.get("catalog")).catalog);
+    assert.equal(stored.name, "chill");
+    assert.equal(stored.items[0].id, "song-1");
+    assert.equal(stored.items[0].songEndSeconds, 76.3);
+    assert.equal(stored.guids.chill, "dd".repeat(16));
+
+    await drop([["a.asset", asset], ["b.asset", asset]]);
+    assert.match(await message(), /1 つずつ/);
+    await drop([["note.txt", "x"]]);
+    assert.match(await message(), /読み込めるのは/);
+
+    const restore = JSON.stringify({ format: "smp-browser-catalog", version: 2, name: "fromBackup", guids: {}, items: [{ id: "x1" }, { id: "x2" }] });
+    await drop([["fromBackup.browser.json", restore]]);
+    assert.match(await message(), /予備から戻しました/);
+    assert.equal(await manager.locator("#rows tr").count(), 2);
+  });
+
   await step("ポップアップは動画でないタブでも壊れずに開く", async () => {
     const popup = await context.newPage();
     popup.on("pageerror", (error) => errors.push("popup: " + error.message));
