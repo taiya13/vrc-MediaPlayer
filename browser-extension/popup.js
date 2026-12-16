@@ -1,5 +1,5 @@
 import { activeTab, addVideo, markSongEnd, nudgeSongEnd, previewSongEnd, videoIdOf } from "./lib/actions.js";
-import { clearSongEnd, findItem, formatSeconds, removeItem } from "./lib/catalog.js";
+import { clearSongEnd, findByVideo, formatSeconds, removeItem } from "./lib/catalog.js";
 import { fillDatalist, KNOWN_GENRES } from "./lib/genres.js";
 import { loadCatalog, updateCatalog } from "./lib/store.js";
 import { titleFromTabTitle } from "./lib/youtube.js";
@@ -11,7 +11,7 @@ let videoId = "";
 
 async function render(message = "", ok = true) {
   const catalog = await loadCatalog();
-  const item = videoId ? findItem(catalog, videoId) : null;
+  const item = findByVideo(catalog, videoId);
 
   const marked = catalog.items.filter((entry) => entry.songEndSeconds !== null).length;
   $("count").textContent = catalog.items.length + " 曲(曲の終わり記録済み " + marked + ")";
@@ -64,26 +64,31 @@ async function start() {
   $("video").hidden = !videoId;
 
   if (videoId) {
-    const item = findItem(await loadCatalog(), videoId);
+    const item = findByVideo(await loadCatalog(), videoId);
     $("title").value = item ? item.title : titleFromTabTitle(tab.title);
     $("artist").value = item ? item.artist : "";
     $("genre").value = item ? item.genre : "";
   }
 
   $("save").addEventListener("click", () => run(() => addVideo(tab, fieldValues())));
+  // ボタンは動画 ID で探し、書き換えはカタログの ID で行う(Unity から読み込んだ曲は 2 つが違う)。
+  const itemId = async () => (findByVideo(await loadCatalog(), videoId) || {}).id;
+
   $("remove").addEventListener("click", () => run(async () => {
-    await updateCatalog((catalog) => removeItem(catalog, videoId));
+    const id = await itemId();
+    await updateCatalog((catalog) => removeItem(catalog, id));
     return { ok: true, message: "リストから外しました。" };
   }));
   $("mark").addEventListener("click", () => run(async () => {
-    if (!findItem(await loadCatalog(), videoId)) await addVideo(tab, fieldValues());
+    if (!findByVideo(await loadCatalog(), videoId)) await addVideo(tab, fieldValues());
     return markSongEnd(tab);
   }));
-  $("minus").addEventListener("click", () => run(() => nudgeSongEnd(videoId, -0.5)));
-  $("plus").addEventListener("click", () => run(() => nudgeSongEnd(videoId, 0.5)));
+  $("minus").addEventListener("click", () => run(async () => nudgeSongEnd(await itemId(), -0.5)));
+  $("plus").addEventListener("click", () => run(async () => nudgeSongEnd(await itemId(), 0.5)));
   $("preview").addEventListener("click", () => run(() => previewSongEnd(tab)));
   $("clear").addEventListener("click", () => run(async () => {
-    await updateCatalog((catalog) => clearSongEnd(catalog, videoId));
+    const id = await itemId();
+    await updateCatalog((catalog) => clearSongEnd(catalog, id));
     return { ok: true, message: "曲の終わりの記録を消しました。" };
   }));
   $("open-manager").addEventListener("click", () => chrome.runtime.openOptionsPage());

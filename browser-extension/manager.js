@@ -1,9 +1,15 @@
-import { chooseFolder, checkFolder, ensurePermission, rememberedFolder, writeCatalog } from "./lib/assets-folder.js";
-import { checkCatalogName, formatSeconds, guidFor, parseBackup, removeItem, upsertItem } from "./lib/catalog.js";
+import {
+  chooseFolder, checkFolder, ensurePermission, listCatalogs, readCatalogFiles, rememberedFolder, writeCatalog,
+} from "./lib/assets-folder.js";
+import {
+  applyFields, checkCatalogName, findItem, formatSeconds, guidFor, itemUrl, parseBackup, removeItem,
+} from "./lib/catalog.js";
 import { fillDatalist, KNOWN_GENRES } from "./lib/genres.js";
 import { loadCatalog, onCatalogChanged, saveCatalog, updateCatalog } from "./lib/store.js";
-import { buildBackupJson, buildCatalogFiles, localTimestamp, randomGuid } from "./lib/unity.js";
-import { watchUrl } from "./lib/youtube.js";
+import {
+  buildBackupJson, buildCatalogFiles, catalogFromEntries, entriesSignature, localTimestamp, parseCatalogAsset,
+  randomGuid, toEntries,
+} from "./lib/unity.js";
 import { buildZip } from "./lib/zip.js";
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +25,7 @@ function render(catalog) {
   $("empty").hidden = catalog.items.length > 0;
   $("table").hidden = catalog.items.length === 0;
   $("write").disabled = !folder || catalog.items.length === 0;
+  $("list-catalogs").disabled = !folder;
   $("zip").disabled = catalog.items.length === 0;
 
   fillDatalist($("artists"), catalog.items.map((item) => item.artist));
@@ -37,21 +44,29 @@ function row(item, index) {
     input.value = item[field];
     if (field === "title") input.placeholder = item.id;
     if (list) input.setAttribute("list", list);
-    input.addEventListener("change", () => updateCatalog((catalog) => upsertItem(catalog, { id: item.id, [field]: input.value })));
+    input.addEventListener("change", () => updateCatalog((catalog) => {
+      const target = findItem(catalog, item.id);
+      if (target) applyFields(target, { [field]: input.value });
+    }));
     const td = document.createElement("td");
     td.append(input);
     tr.append(td);
   }
 
   tr.append(cell(item.durationSeconds ? formatSeconds(item.durationSeconds) : "-", "num"));
-  tr.append(cell(item.songEndSeconds === null ? "未記録" : formatSeconds(item.songEndSeconds), "num"));
+  tr.append(cell(
+    !item.videoId ? "YouTube 以外" : item.songEndSeconds === null ? "未記録" : formatSeconds(item.songEndSeconds),
+    "num"));
 
   const actions = document.createElement("td");
   actions.className = "row";
-  const open = document.createElement("a");
-  open.href = watchUrl(item.id);
-  open.target = "_blank";
-  open.rel = "noopener";
+  const url = itemUrl(item);
+  const open = document.createElement(/^https?:\/\//.test(url) ? "a" : "span");
+  if (open.tagName === "A") {
+    open.href = url;
+    open.target = "_blank";
+    open.rel = "noopener";
+  }
   open.textContent = "開く";
   const remove = document.createElement("button");
   remove.textContent = "外す";
@@ -96,10 +111,38 @@ function download(fileName, content, type) {
 }
 
 // guid は名前ごとに 1 度だけ作る。Unity 側に .asset.meta が既にあれば、その guid に合わせる。
-function filesFor(catalog, existingGuid, scriptGuid) {
+function filesFor(catalog, existingGuid, scriptGuid, existingSidecar) {
   if (existingGuid) catalog.guids[catalog.name] = existingGuid;
   const guid = guidFor(catalog, catalog.name, randomGuid);
-  return buildCatalogFiles(catalog, guid, localTimestamp(new Date()), scriptGuid);
+  return buildCatalogFiles(catalog, guid, localTimestamp(new Date()), scriptGuid, existingSidecar);
+}
+
+// Unity の Catalogs にあるカタログを読み込んで、いまのリストと置き換える。
+async function importCatalog(name) {
+  const files = await readCatalogFiles(folder, name);
+  const { entries, error } = parseCatalogAsset(files.asset);
+  if (!entries) return say(error, false);
+
+  const current = await loadCatalog();
+  const unsaved = current.items.length > 0
+    && current.synced[current.name] !== entriesSignature(toEntries(current));
+  const question = "いまのリスト(「" + current.name + "」" + current.items.length + " 曲)を、Unity の「"
+    + name + "」(" + entries.length + " 曲)で置き換えますか?\n記録した曲の終わりは、同じ曲なら引き継ぎます。"
+    + (unsaved ? "\n\n注意: いまのリストには、まだ Unity へ書き出していない変更があります。" : "");
+  if (current.items.length > 0 && !confirm(question)) return;
+
+  const backup = parseBackup(files.backup).catalog;
+  const { catalog, duplicates, notYouTube } = catalogFromEntries(name, entries, {
+    guid: files.guid,
+    carryFrom: [backup ? backup.items : [], current.items],
+  });
+  catalog.guids = { ...current.guids, ...catalog.guids };
+  catalog.synced = { ...current.synced, ...catalog.synced };
+  await saveCatalog(catalog);
+
+  say("「" + name + "」を読み込みました(" + catalog.items.length + " 曲)。"
+    + (notYouTube ? "YouTube 以外の " + notYouTube + " 曲は、曲の終わりを記録できませんが、書き出すときはそのまま残します。" : "")
+    + (duplicates ? "ID が重なっていた " + duplicates + " 行は読み込んでいません(Unity も読みません)。" : ""), true);
 }
 
 function showFolder() {
@@ -140,11 +183,39 @@ async function start() {
       if (problem && !confirm(problem + "\n\nそれでも書き出しますか?")) return;
 
       const catalog = await loadCatalog();
-      const result = await writeCatalog(folder, catalog, (existingGuid, scriptGuid) => filesFor(catalog, existingGuid, scriptGuid));
+      const result = await writeCatalog(folder, catalog,
+        (existingGuid, scriptGuid, existingSidecar) => filesFor(catalog, existingGuid, scriptGuid, existingSidecar));
       if (result.ok) await saveCatalog(catalog);
       say(result.message, result.ok);
     } catch (error) {
       say("書き出せませんでした: " + (error.message || error), false);
+    }
+  });
+
+  $("list-catalogs").addEventListener("click", async () => {
+    try {
+      if (!(await ensurePermission(folder))) return say("フォルダの読み取りが許可されませんでした。", false);
+      const names = await listCatalogs(folder);
+      $("import-name").replaceChildren(...names.map((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        return option;
+      }));
+      $("import-row").hidden = names.length === 0;
+      say(names.length ? names.length + " 冊見つかりました。読み込むカタログを選んでください。"
+        : "Assets/SmartMediaPlatform_Data/Catalogs にカタログがありません。", names.length > 0);
+    } catch (error) {
+      say("カタログを探せませんでした: " + (error.message || error), false);
+    }
+  });
+
+  $("import").addEventListener("click", async () => {
+    try {
+      if (!(await ensurePermission(folder))) return say("フォルダの読み取りが許可されませんでした。", false);
+      await importCatalog($("import-name").value);
+    } catch (error) {
+      say("読み込めませんでした: " + (error.message || error), false);
     }
   });
 

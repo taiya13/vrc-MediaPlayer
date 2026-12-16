@@ -1,6 +1,6 @@
 // ポップアップとキーボードショートカットの両方から使う操作。
 
-import { findItem, setSongEnd, upsertItem, checkSongEnd } from "./catalog.js";
+import { addVideo as addVideoItem, checkSongEnd, findByVideo, findItem, setSongEnd } from "./catalog.js";
 import { loadCatalog, updateCatalog } from "./store.js";
 import { parseVideoId, titleFromTabTitle } from "./youtube.js";
 
@@ -63,9 +63,9 @@ export async function addVideo(tab, fields = {}) {
   const now = new Date().toISOString();
 
   const item = await updateCatalog((catalog) => {
-    const isNew = !findItem(catalog, id);
+    const isNew = !findByVideo(catalog, id);
     const title = fields.title !== undefined ? fields.title : (isNew ? titleFromTabTitle(tab.title) : undefined);
-    return upsertItem(catalog, { ...fields, id, title, durationSeconds: duration }, now);
+    return addVideoItem(catalog, id, { ...fields, title, durationSeconds: duration }, now);
   });
   return { ok: true, message: "リストに入れました。", item };
 }
@@ -80,10 +80,9 @@ export async function markSongEnd(tab) {
 
   const now = new Date().toISOString();
   return updateCatalog((catalog) => {
-    const title = findItem(catalog, id) ? undefined : titleFromTabTitle(tab.title);
-    upsertItem(catalog, { id, title, durationSeconds: player.duration }, now);
-    const problem = setSongEnd(catalog, id, player.time, player.duration, now);
-    const item = findItem(catalog, id);
+    const title = findByVideo(catalog, id) ? undefined : titleFromTabTitle(tab.title);
+    const item = addVideoItem(catalog, id, { title, durationSeconds: player.duration }, now);
+    const problem = setSongEnd(catalog, item.id, player.time, player.duration, now);
     return problem ? { ok: false, message: problem, item } : { ok: true, message: "曲の終わりを記録しました。", item };
   });
 }
@@ -104,9 +103,7 @@ export async function nudgeSongEnd(id, deltaSeconds) {
 }
 
 export async function previewSongEnd(tab) {
-  const id = videoIdOf(tab);
-  const catalog = await loadCatalog();
-  const item = findItem(catalog, id);
+  const item = findByVideo(await loadCatalog(), videoIdOf(tab));
   if (!item || item.songEndSeconds === null) return fail("まだ曲の終わりが記録されていません。");
 
   const ok = await seek(tab.id, item.songEndSeconds - PREVIEW_LEAD_SECONDS);

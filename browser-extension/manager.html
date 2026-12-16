@@ -14,6 +14,7 @@
     td input[type="text"] { min-width: 120px; }
     .table-wrap { overflow-x: auto; }
     ol { margin: 4px 0 8px; padding-left: 20px; }
+    #import-name { width: auto; min-width: 220px; }
   </style>
 </head>
 <body>
@@ -44,9 +45,17 @@
       <span class="muted">zip のときは、中の SmartMediaPlatform_Data フォルダを Assets へドラッグします
         (zip はプロジェクトの中を見られないので、Unity で「Missing (Mono Script)」になったら「Unity へ書き出す」を使ってください)。</span>
     </div>
+    <div class="row" style="margin-top: 8px">
+      <button id="list-catalogs">Unity のカタログを探す</button>
+      <span class="row" id="import-row" hidden>
+        <select id="import-name"></select>
+        <button id="import">読み込む</button>
+      </span>
+    </div>
     <p class="muted" style="margin: 8px 0 0">
-      曲名やジャンルの手直しはこちらで行ってください。Unity の Catalog Builder で直しても、
-      次にここから書き出すと上書きされます。
+      Unity で作ったカタログも読み込めます(ID・タグ・関連曲はそのまま残して書き戻します)。
+      Unity の Catalog Builder で直したあとは、もう一度「読み込む」でここへ取り込んでから直してください。
+      取り込まずに書き出そうとすると、上書きしないよう止まります。
     </p>
     <p class="message" id="export-message"></p>
   </div>

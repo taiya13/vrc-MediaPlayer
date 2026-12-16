@@ -1,13 +1,13 @@
 // カタログの保存場所(chrome.storage.local)。sync は容量の上限が厳しいので使わない。
 
-import { emptyCatalog } from "./catalog.js";
+import { emptyCatalog, normalizeCatalog } from "./catalog.js";
 
 const KEY = "catalog";
 
 export async function loadCatalog() {
   const stored = await chrome.storage.local.get(KEY);
-  const catalog = stored[KEY];
-  return catalog && Array.isArray(catalog.items) ? catalog : emptyCatalog();
+  // 古い形(version 1)で保存されていても、ここで今の形に読み替える。
+  return normalizeCatalog(stored[KEY]).catalog || emptyCatalog();
 }
 
 export async function saveCatalog(catalog) {
@@ -24,6 +24,6 @@ export async function updateCatalog(change) {
 
 export function onCatalogChanged(listener) {
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === "local" && changes[KEY]) listener(changes[KEY].newValue || emptyCatalog());
+    if (area === "local" && changes[KEY]) listener(normalizeCatalog(changes[KEY].newValue).catalog || emptyCatalog());
   });
 }

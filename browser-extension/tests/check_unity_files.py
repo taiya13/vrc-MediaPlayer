@@ -65,16 +65,18 @@ actual_object_fields = {k for k in asset if not k.startswith("m_")}
 check(actual_object_fields == expected_object_fields, f"アセットのフィールドが違う: {actual_object_fields} != {expected_object_fields}")
 
 entry_fields = public_fields(catalog_source, "Entry")
-check(len(asset["_entries"]) == len(items), "曲の数が違う")
-for entry, item in zip(asset["_entries"], items):
+expected_entries = dump["entries"]
+check(len(asset["_entries"]) == len(expected_entries), "曲の数が違う")
+for entry, expected in zip(asset["_entries"], expected_entries):
     check(set(entry) == entry_fields, f"Entry のフィールドが違う: {set(entry)} != {entry_fields}")
-    check(entry["Id"] == item["id"], f"Id が崩れた: {entry['Id']!r}")
-    check(entry["Title"] == (item["title"] or item["id"]), f"Title が崩れた: {entry['Title']!r} != {item['title']!r}")
-    check(entry["Artist"] == item["artist"], f"Artist が崩れた: {entry['Artist']!r}")
-    check(entry["Genre"] == item["genre"], f"Genre が崩れた: {entry['Genre']!r}")
-    check(entry["Type"] == 2, "Type が Video(2)でない")
-    check(entry["Url"] == "https://www.youtube.com/watch?v=" + item["id"], "Url が違う")
-    check(entry["Tags"] == [] and entry["RelatedIds"] == [], "配列が空でない")
+    # 別の YAML パーサー(PyYAML)で読んでも、拡張機能が書いたつもりの値がそのまま戻るか。
+    check(entry == expected, f"書いた値と読めた値が違う: {entry!r} != {expected!r}")
+
+check(expected_entries[0]["Url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "YouTube の URL が違う")
+check(expected_entries[2]["Title"] == "abcdefghijk", "曲名が空なら ID で代用")
+check(expected_entries[3]["Id"] == "0012" and expected_entries[3]["Type"] == 1, "読み込んだ曲の ID・種別が変わった")
+check(expected_entries[3]["Url"] == "https://example.com/stream.m3u8", "YouTube 以外の URL が変わった")
+check(expected_entries[3]["Tags"] == ["tag: a", "- b", ""], "タグが変わった")
 
 # ── .asset.meta
 meta = yaml.safe_load(files["お気に入り.asset.meta"])

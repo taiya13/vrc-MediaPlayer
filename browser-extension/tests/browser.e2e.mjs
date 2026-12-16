@@ -204,7 +204,7 @@ try {
 
       const unityMade = await folder.getFileHandle("UnityMade.asset", { create: true });
       const w2 = await unityMade.createWritable();
-      await w2.write("unity");
+      await w2.write("MonoBehaviour:\n  m_Name: UnityMade\n  _entries: []\n");
       await w2.close();
       const conflict = await writeCatalog(assets, { ...catalog, name: "UnityMade" }, make);
 
@@ -234,7 +234,113 @@ try {
     assert.equal(outcome.guidAfterSecond, "bb".repeat(16));
     assert.equal(outcome.conflict.ok, false);
     assert.match(outcome.conflict.message, /上書きしない/);
-    assert.equal(outcome.unityMadeAfter, "unity");
+    assert.match(outcome.unityMadeAfter, /m_Name: UnityMade/);
+    assert.match(outcome.conflict.message, /先に「読み込む」/);
+  });
+
+  await step("Unity のカタログを画面から読み込み、直して書き戻すと ID・タグ・購読が残り、Unity 側で変わっていたら止まる", async () => {
+    const unityAsset = [
+      "%YAML 1.1", "%TAG !u! tag:unity3d.com,2011:", "--- !u!114 &11400000", "MonoBehaviour:",
+      "  m_Script: {fileID: 11500000, guid: " + "cc".repeat(16) + ", type: 3}",
+      "  m_Name: MediaCatalog", "  m_EditorClassIdentifier: ", "  _entries:",
+      "  - Id: 0012", "    Title: \"\\u66F2A\"", "    Artist: ", "    Type: 1", "    Genre: Rock",
+      "    Tags:", "    - live", "    Url: https://youtu.be/" + VIDEO_ID, "    DurationSeconds: 25",
+      "    RelatedIds:", "    - radio",
+      "  - Id: radio", "    Title: Radio", "    Artist: ", "    Type: 2", "    Genre: ", "    Tags: []",
+      "    Url: https://example.com/live.m3u8", "    DurationSeconds: 0", "    RelatedIds: []",
+      "  _sourceDescription: Catalog Builder", "  _generatedAt: 2026-12-01 10:00:00", "",
+    ].join("\n");
+    const unitySidecar = JSON.stringify({
+      Version: 1, Subscriptions: [{ Url: "https://www.youtube.com/@channel" }],
+      Items: [{ Id: "0012", Source: "YouTube", ApiTitle: "原本", ApiFetchedAtUtc: "2026-12-01T00:00:00Z" }],
+    });
+
+    // 前の手順の Assets(ブラウザ内の領域)に Unity のカタログを置き、拡張機能が覚えているフォルダにする。
+    await manager.evaluate(async ({ unityAsset, unitySidecar }) => {
+      const root = await navigator.storage.getDirectory();
+      const assets = await root.getDirectoryHandle("Assets");
+      const folder = await (await assets.getDirectoryHandle("SmartMediaPlatform_Data")).getDirectoryHandle("Catalogs");
+      for (const [name, text] of [["MediaCatalog.asset", unityAsset], ["MediaCatalog.builder.json", unitySidecar]]) {
+        const writable = await (await folder.getFileHandle(name, { create: true })).createWritable();
+        await writable.write(text);
+        await writable.close();
+      }
+      await new Promise((resolve, reject) => {
+        const open = indexedDB.open("smp-catalog-maker", 1);
+        open.onupgradeneeded = () => open.result.createObjectStore("handles");
+        open.onsuccess = () => {
+          const tx = open.result.transaction("handles", "readwrite");
+          tx.objectStore("handles").put(assets, "assets");
+          tx.oncomplete = () => { open.result.close(); resolve(); };
+          tx.onerror = () => reject(tx.error);
+        };
+      });
+    }, { unityAsset, unitySidecar });
+
+    manager.on("dialog", (dialog) => dialog.accept());
+    await manager.reload();
+    await manager.click("#list-catalogs");
+    await manager.waitForSelector("#import-row:not([hidden])");
+    const options = await manager.locator("#import-name option").allTextContents();
+    assert.deepEqual(options, ["BrowserCatalog", "MediaCatalog", "UnityMade"]);
+
+    await manager.selectOption("#import-name", "MediaCatalog");
+    await manager.click("#import");
+    await manager.waitForFunction(() => /読み込みました/.test(document.querySelector("#export-message").textContent), null, { polling: 100 });
+    assert.match(await manager.locator("#export-message").textContent(), /2 曲.*YouTube 以外の 1 曲/);
+    assert.equal(await manager.locator("#name").inputValue(), "MediaCatalog");
+    assert.equal(await manager.locator("#rows tr").count(), 2);
+    assert.equal(await manager.locator("#rows tr:nth-child(1) td:nth-child(6)").textContent(), "0:22.3",
+      "前に記録した曲の終わり(同じ動画)を引き継ぐ");
+    assert.equal(await manager.locator("#rows tr:nth-child(2) td:nth-child(6)").textContent(), "YouTube 以外");
+
+    const genre = manager.locator("#rows tr:nth-child(1) td:nth-child(4) input");
+    await genre.fill("Anime");
+    await genre.press("Enter");
+    await genre.blur();
+    await manager.waitForFunction(async () => (await chrome.storage.local.get("catalog")).catalog.items[0].genre === "Anime", null, { polling: 100 });
+
+    const writeAndWait = async () => {
+      await manager.evaluate(() => { document.querySelector("#export-message").textContent = ""; });
+      await manager.click("#write");
+      await manager.waitForFunction(() => document.querySelector("#export-message").textContent !== "", null, { polling: 100 });
+      return manager.locator("#export-message").textContent();
+    };
+    const readBack = () => manager.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const folder = await (await (await root.getDirectoryHandle("Assets")).getDirectoryHandle("SmartMediaPlatform_Data")).getDirectoryHandle("Catalogs");
+      const read = async (name) => (await (await folder.getFileHandle(name)).getFile()).text();
+      return { asset: await read("MediaCatalog.asset"), sidecar: JSON.parse(await read("MediaCatalog.builder.json")) };
+    });
+
+    assert.match(await writeAndWait(), /書き出しました/);
+    const written = await readBack();
+    assert.match(written.asset, /- Id: "0012"\n    Title: "曲A"\n    Artist: ""\n    Type: 1\n    Genre: "Anime"\n    Tags:\n    - "live"\n    Url: "https:\/\/youtu.be\/dQw4w9WgXcQ"/);
+    assert.match(written.asset, /RelatedIds:\n    - "radio"/);
+    assert.match(written.asset, /- Id: "radio"[\s\S]*Url: "https:\/\/example.com\/live.m3u8"/);
+    assert.deepEqual(written.sidecar.Subscriptions, [{ Url: "https://www.youtube.com/@channel" }]);
+    assert.equal(written.sidecar.Items[0].ApiTitle, "原本");
+
+    // Unity の Catalog Builder で直して保存された想定。取り込み直すまで上書きしない。
+    await manager.evaluate(async () => {
+      const root = await navigator.storage.getDirectory();
+      const folder = await (await (await root.getDirectoryHandle("Assets")).getDirectoryHandle("SmartMediaPlatform_Data")).getDirectoryHandle("Catalogs");
+      const handle = await folder.getFileHandle("MediaCatalog.asset");
+      const text = (await (await handle.getFile()).text()).replace('Title: "Radio"', "Title: Radio in Unity");
+      const writable = await handle.createWritable();
+      await writable.write(text);
+      await writable.close();
+    });
+    assert.match(await writeAndWait(), /Unity 側で変更されています/);
+    assert.match((await readBack()).asset, /Title: Radio in Unity/, "Unity 側の変更が残っている");
+
+    await manager.click("#list-catalogs");
+    await manager.waitForFunction(() => /冊見つかりました/.test(document.querySelector("#export-message").textContent), null, { polling: 100 });
+    await manager.selectOption("#import-name", "MediaCatalog");
+    await manager.click("#import");
+    await manager.waitForFunction(() => /読み込みました/.test(document.querySelector("#export-message").textContent), null, { polling: 100 });
+    assert.match(await writeAndWait(), /書き出しました/);
+    assert.match((await readBack()).asset, /Title: "Radio in Unity"/);
   });
 
   await step("ポップアップは動画でないタブでも壊れずに開く", async () => {
