@@ -24,8 +24,9 @@ function render(catalog) {
   $("count").textContent = catalog.items.length + " 曲(曲の終わり記録済み " + marked + ")";
   $("empty").hidden = catalog.items.length > 0;
   $("table").hidden = catalog.items.length === 0;
-  $("write").disabled = !folder || catalog.items.length === 0;
-  $("list-catalogs").disabled = !folder;
+  // フォルダがまだでも押せる。押したときに選ぶ画面を出す(押せない理由が画面から分からなかったため)。
+  $("write").disabled = !canWriteDirectly || catalog.items.length === 0;
+  $("list-catalogs").disabled = !canWriteDirectly;
   $("zip").disabled = catalog.items.length === 0;
 
   fillDatalist($("artists"), catalog.items.map((item) => item.artist));
@@ -163,6 +164,13 @@ async function start() {
     if (!problem) await updateCatalog((catalog) => { catalog.name = name; });
   });
 
+  // まだ選んでいなければ選ぶ画面を出す(取り消されたら AbortError で止まる)。
+  async function haveFolder() {
+    if (folder) return;
+    folder = await chooseFolder();
+    showFolder();
+  }
+
   $("choose").addEventListener("click", async () => {
     try {
       const chosen = await chooseFolder();
@@ -178,6 +186,7 @@ async function start() {
 
   $("write").addEventListener("click", async () => {
     try {
+      await haveFolder();
       if (!(await ensurePermission(folder))) return say("フォルダへの書き込みが許可されませんでした。", false);
       const problem = await checkFolder(folder);
       if (problem && !confirm(problem + "\n\nそれでも書き出しますか?")) return;
@@ -188,12 +197,13 @@ async function start() {
       if (result.ok) await saveCatalog(catalog);
       say(result.message, result.ok);
     } catch (error) {
-      say("書き出せませんでした: " + (error.message || error), false);
+      if (error.name !== "AbortError") say("書き出せませんでした: " + (error.message || error), false);
     }
   });
 
   $("list-catalogs").addEventListener("click", async () => {
     try {
+      await haveFolder();
       if (!(await ensurePermission(folder))) return say("フォルダの読み取りが許可されませんでした。", false);
       const names = await listCatalogs(folder);
       $("import-name").replaceChildren(...names.map((name) => {
@@ -206,7 +216,7 @@ async function start() {
       say(names.length ? names.length + " 冊見つかりました。読み込むカタログを選んでください。"
         : "Assets/SmartMediaPlatform_Data/Catalogs にカタログがありません。", names.length > 0);
     } catch (error) {
-      say("カタログを探せませんでした: " + (error.message || error), false);
+      if (error.name !== "AbortError") say("カタログを探せませんでした: " + (error.message || error), false);
     }
   });
 
