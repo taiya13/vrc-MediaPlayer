@@ -50,6 +50,10 @@ def live_vrc():
         "        public static VRCPlayerApi LocalPlayer { get { return null; } }\n",
         "        public static VRCPlayerApi SimLocal;\n"
         "        public static VRCPlayerApi LocalPlayer { get { return SimLocal; } }\n", w)
+    # サーバー時刻はシミュレーションの時計に合わせる(同期の位置合わせの確認用。2026-12-15)。
+    text = replace_once(text,
+        "        public static int GetServerTimeInMilliseconds() { return 0; }\n",
+        "        public static int GetServerTimeInMilliseconds() { return (int)(UnityEngine.Time.SimNow * 1000f); }\n", w)
     # 持ち主を 1 人だけ覚える(誰が操作できるかの確認用)
     text = replace_once(text,
         "        public static bool IsOwner(VRCPlayerApi player, GameObject obj) { return false; }\n"
@@ -153,6 +157,49 @@ def live_unity():
         "        public static GameObject CreatePrimitive(PrimitiveType type) { return new GameObject(type.ToString()); }",
         "        public static GameObject CreatePrimitive(PrimitiveType type)"
         " { var go = new GameObject(type.ToString()); go.AddComponent<Renderer>(); go.AddComponent<BoxCollider>(); return go; }", w)
+
+    # AudioSource は、鳴らした・止めた・一時停止したを覚える(BGM の確認用)。
+    old_audio = (
+        "        public bool isPlaying { get { return false; } }\n"
+        "        public float volume { get; set; }\n"
+        "        public float pitch { get; set; }\n"
+        "        public float time { get; set; }\n"
+        "        public float spatialBlend { get; set; }\n"
+        "        public float minDistance { get; set; }\n"
+        "        public float maxDistance { get; set; }\n"
+        "        public float dopplerLevel { get; set; }\n"
+        "        public float spread { get; set; }\n"
+        "        public AudioRolloffMode rolloffMode { get; set; }\n"
+        "        public AudioMixerGroupStub outputAudioMixerGroup { get; set; }\n"
+        "        public void Play() { }\n"
+        "        public void Stop() { }\n"
+        "        public void Pause() { }\n"
+        "        public void UnPause() { }\n")
+    new_audio = (
+        "        public bool SimPlaying; public bool SimPaused; public int SimPlays;\n"
+        "        public bool isPlaying { get { return SimPlaying; } }\n"
+        "        public float volume { get; set; }\n"
+        "        public float pitch { get; set; }\n"
+        "        public float time { get; set; }\n"
+        "        public float spatialBlend { get; set; }\n"
+        "        public float minDistance { get; set; }\n"
+        "        public float maxDistance { get; set; }\n"
+        "        public float dopplerLevel { get; set; }\n"
+        "        public float spread { get; set; }\n"
+        "        public AudioRolloffMode rolloffMode { get; set; }\n"
+        "        public AudioMixerGroupStub outputAudioMixerGroup { get; set; }\n"
+        "        public void Play() { SimPlaying = true; SimPaused = false; SimPlays++; }\n"
+        "        public void Stop() { SimPlaying = false; SimPaused = false; }\n"
+        "        public void Pause() { if (SimPlaying) { SimPlaying = false; SimPaused = true; } }\n"
+        "        public void UnPause() { if (SimPaused) { SimPlaying = true; SimPaused = false; } }\n")
+    text = replace_once(text, old_audio, new_audio, w)
+
+    # 乱数は、ふだんは 0 を返す(結果を決まった形にする)。
+    # 場面が SimRng を入れたときだけ本物の乱数にする(さいころで振る舞いが変わる所の確認用)。
+    text = replace_once(text,
+        "        public static int Range(int min, int max) { return 0; }\n",
+        "        public static System.Random SimRng;\n"
+        "        public static int Range(int min, int max) { return SimRng == null || max <= min ? 0 : SimRng.Next(min, max); }\n", w)
     return text
 
 

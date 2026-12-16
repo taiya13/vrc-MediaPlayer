@@ -32,6 +32,34 @@ namespace SmartMediaPlatform.World.Udon
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonVideoBackend : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         [Tooltip("同じ GameObject の VRCAVProVideoPlayer / VRCUnityVideoPlayer")]
         public BaseVRCVideoPlayer Player;
 
@@ -653,20 +681,20 @@ namespace SmartMediaPlatform.World.Udon
         /// </summary>
         public string ErrorReason(int code)
         {
-            if (code == 1) return "URL が正しくないか、動画が見つかりません";
-            if (code == 2) return "この URL は再生が許可されていません(VRChat の設定で「Untrusted URL」を許可すると流れることがあります)";
-            if (code == 3) return "動画を読み込めませんでした(YouTube 側の制限の可能性があります)";
-            if (code == 4) return "読み込みが続いたため制限されました。少し待ってから試してください";
-            if (code == ErrorNeverStarted) return "再生が始まらないまま終わりました";
-            return "原因の分からないエラーです";
+            if (code == 1) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KErr1, "URL が正しくないか、動画が見つかりません");
+            if (code == 2) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KErr2, "この URL は再生が許可されていません(VRChat の設定で「Untrusted URL」を許可すると流れることがあります)");
+            if (code == 3) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KErr3, "動画を読み込めませんでした(YouTube 側の制限の可能性があります)");
+            if (code == 4) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KErr4, "読み込みが続いたため制限されました。少し待ってから試してください");
+            if (code == ErrorNeverStarted) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KErrNeverStarted, "再生が始まらないまま終わりました");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KErrUnknown, "原因の分からないエラーです");
         }
 
         /// <summary>画面に出す 1 行。エラーが無ければ空。</summary>
         public string ErrorMessage()
         {
             if (!HasError) return "";
-            string code = LastErrorCode >= 0 ? "(エラー " + LastErrorCode + ")" : "";
-            return "再生できませんでした:" + ErrorReason(LastErrorCode) + code;
+            string code = LastErrorCode >= 0 ? Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KErrCode, "(エラー {0})", "" + LastErrorCode) : "";
+            return Tr2(SmartMediaPlatform.World.Udon.UdonLocalizer.KErrMessage, "再生できませんでした:{0}{1}", ErrorReason(LastErrorCode), code);
         }
 
         /// <summary>いま読み込んでいるものが鳴り始めたか(クロスフェードの開始判定)。</summary>

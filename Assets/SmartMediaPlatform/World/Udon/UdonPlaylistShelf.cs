@@ -37,6 +37,34 @@ namespace SmartMediaPlatform.World.Udon
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonPlaylistShelf : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         /// <summary>PlayerData に書くときの名前。形を変えるときは末尾の数字を上げる。</summary>
         public const string StorageKey = "SmartMediaPlatform.Playlists.v1";
 
@@ -131,7 +159,7 @@ namespace SmartMediaPlatform.World.Udon
         /// <summary>まだ使えないときに出す文。</summary>
         public string NotReadyMessage()
         {
-            return "保存してあるプレイリストを読み込み中です。少し待ってからもう一度押してください。";
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlaylistNotReady, "保存してあるプレイリストを読み込み中です。少し待ってからもう一度押してください。");
         }
 
         private void Persist()
@@ -302,8 +330,8 @@ namespace SmartMediaPlatform.World.Udon
             int[] songs = Resolve(index);
             int missing = _lastMissing;
 
-            string text = songs.Length + " 曲";
-            if (missing > 0) text += "(" + missing + " 曲は見つかりません)";
+            string text = Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSongsCount, "{0} 曲", "" + songs.Length);
+            if (missing > 0) text += Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSongsMissing, "({0} 曲は見つかりません)", "" + missing);
 
             if (Catalog == null) return text;
 
@@ -547,9 +575,9 @@ namespace SmartMediaPlatform.World.Udon
         /// <summary>保存ボタンに出す文字。押す前に「上書きになるか」が分かるようにします。</summary>
         public string SaveLabel(string target)
         {
-            if (target == null || target.Length == 0) return "新しいプレイリストとして保存";
-            if (FindByName(target) >= 0) return "「" + target + "」に上書き保存";
-            return "「" + target + "」として保存";
+            if (target == null || target.Length == 0) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSaveNew, "新しいプレイリストとして保存");
+            if (FindByName(target) >= 0) return Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSaveOverwrite, "「{0}」に上書き保存", target);
+            return Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSaveAs, "「{0}」として保存", target);
         }
 
         // ───────── 変える ─────────

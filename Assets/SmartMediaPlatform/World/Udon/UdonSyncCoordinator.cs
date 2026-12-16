@@ -49,6 +49,34 @@ namespace SmartMediaPlatform.World.Udon
     [UdonBehaviourSyncMode(BehaviourSyncMode.Manual)]
     public class UdonSyncCoordinator : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         /// <summary>誰でも操作できる(押した人が持ち主になる)。</summary>
         public const int AccessEveryone = 0;
 
@@ -125,6 +153,9 @@ namespace SmartMediaPlatform.World.Udon
         // -1 はまだ配られていない(そのときは各自の Inspector の値のまま)。
         [UdonSynced] private int _accessPolicy = -1;
 
+        // 「このアーティストだけ流す」のアーティスト(2026-12-07)。空なら限定していない。
+        [UdonSynced] private string _artistScope = "";
+
         // ── URL(カタログに無い動画)。2026-09-28。
         //    URL には番号が無いので、<b>URL そのもの</b>を配ります。
         //    どれも人が URL 欄に打ち込んだものを受け渡すだけで、文字列から作ってはいません。
@@ -164,6 +195,7 @@ namespace SmartMediaPlatform.World.Udon
             _initialized = true;
 
             if (_queue == null) _queue = new int[0];
+            if (_artistScope == null) _artistScope = "";
 
             // 空の URL は null ではなく「空」で持つ(同期で null を送らないため)。
             if (_currentUrl == null) _currentUrl = VRCUrl.Empty;
@@ -243,18 +275,18 @@ namespace SmartMediaPlatform.World.Udon
         /// <summary>「…」のボタンに出す文字。</summary>
         public string AccessLabel()
         {
-            if (!Enabled) return "操作できる人:同期なし";
-            if (AccessPolicy == AccessMasterOnly) return "操作できる人:マスターだけ";
-            if (AccessPolicy == AccessOwnerOnly) return "操作できる人:いまの操作者だけ";
-            return "操作できる人:誰でも";
+            if (!Enabled) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessNoSync, "操作できる人:同期なし");
+            if (AccessPolicy == AccessMasterOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessMaster, "操作できる人:マスターだけ");
+            if (AccessPolicy == AccessOwnerOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessOwner, "操作できる人:いまの操作者だけ");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessEveryone, "操作できる人:誰でも");
         }
 
-        /// <summary>操作できないときに画面へ出す理由。</summary>
+        /// <summary>操作できないときに画面へ出す理由(句点まで入っている。2026-12-15)。</summary>
         public string DenyReason()
         {
-            if (AccessPolicy == AccessMasterOnly) return "いまはマスターだけが操作できます";
-            if (AccessPolicy == AccessOwnerOnly) return "いまは別の人が操作しています";
-            return "いまは操作できません";
+            if (AccessPolicy == AccessMasterOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyMaster, "いまはマスターだけが操作できます。");
+            if (AccessPolicy == AccessOwnerOnly) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyOwner, "いまは別の人が操作しています。");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyGeneric, "いまは操作できません。");
         }
 
         /// <summary>
@@ -318,6 +350,9 @@ namespace SmartMediaPlatform.World.Udon
             if (!Enabled || Session == null) return;
             if (!IsOwner()) return;
 
+            // 書き換える前の「いまの位置のはず」(持ち主の動画が失敗しているときに使う)。
+            int expectedBefore = ExpectedPositionMs();
+
             _queue = Session.SnapshotQueue();
             _playing = Session.IsPlaying;
 
@@ -325,6 +360,7 @@ namespace SmartMediaPlatform.World.Udon
             _currentMedia = current;
             _nextMedia = Session.PeekNextIndex();
             _accessPolicy = AccessPolicy;
+            _artistScope = Session.ArtistScope;
 
             // URL を流しているなら、URL そのものと番号も配る。
             UdonPlayerOptions options = Session.Options;
@@ -347,8 +383,18 @@ namespace SmartMediaPlatform.World.Udon
             else
             {
                 UdonVideoBackend active = ActiveBackend();
-                float seconds = active != null ? active.GetTime() : 0f;
-                _basePositionMs = seconds > 0f ? (int)(seconds * 1000f) : 0;
+                if (active == null || active.HasError)
+                {
+                    // ── 持ち主の手元で動画が失敗している(2026-12-15)。
+                    //    動画の位置は 0 のままなので、それを配ると一時停止のたびに
+                    //    <b>全員が曲の頭へ戻されます</b>。同期の時計で数えていた位置を使います。
+                    _basePositionMs = expectedBefore;
+                }
+                else
+                {
+                    float seconds = active.GetTime();
+                    _basePositionMs = seconds > 0f ? (int)(seconds * 1000f) : 0;
+                }
             }
 
             _baseServerTime = Networking.GetServerTimeInMilliseconds();
@@ -379,6 +425,9 @@ namespace SmartMediaPlatform.World.Udon
         {
             EnsureInitialized();
             if (!Enabled || Session == null) return;
+
+            // 0. 「このアーティストだけ流す」を写す(次の曲の選び方に効くので、状態より先に)。
+            Session.ApplySyncedArtistScope(_artistScope);
 
             // 0. 誰が操作できるか(マスターが切り替えたもの)を写す。
             if (_accessPolicy >= AccessEveryone && _accessPolicy <= AccessOwnerOnly)
@@ -471,8 +520,53 @@ namespace SmartMediaPlatform.World.Udon
             _nextCheck = Time.time + CheckInterval;
 
             AnchorWhenPlaybackStarts();
+            AnchorWhenOwnerHolding();
+            TakeOverFailedSong();
             WatchOwnerChanges();
             CorrectDrift();
+        }
+
+        /// <summary>
+        /// <b>持ち主の手元で動画が失敗し、曲の長さぶん待っている。</b>2026-12-15。
+        /// 持ち主の動画は鳴らないので、「鳴り始めたら基準を置く」が起きません。
+        /// 失敗が分かった今を曲の頭として基準を置きます(ほかの人の読み込みが終わる頃とほぼ同じ)。
+        /// 置かないと、ほかの人は「選んだ瞬間から数えた位置」へ合わされ、頭の数秒が飛びます。
+        /// </summary>
+        private void AnchorWhenOwnerHolding()
+        {
+            if (_anchored) return;
+            if (Session == null || !IsOwner()) return;
+            if (!Session.IsHolding) return;
+
+            _anchored = true;
+            _basePositionMs = 0;
+            _baseServerTime = Networking.GetServerTimeInMilliseconds();
+            _playing = Session.IsPlaying;
+            _revision++;
+
+            RequestSerialization();
+
+            if (LogSync) Debug.Log("[UdonSyncCoordinator] 持ち主の手元で再生できないので、今を曲の頭にしました。", gameObject);
+        }
+
+        /// <summary>
+        /// <b>持ち主を引き継いだら、いまの曲の動画が手元で失敗していた。</b>2026-12-15。
+        /// 失敗したときは持ち主ではなかったので、曲を待つ仕組みが始まっていません。
+        /// このままだと<b>誰も次へ進めない</b>ので、ここで失敗を知らせ直します
+        /// (カタログの曲なら曲の長さぶん待ち、URL なら今までどおり飛ばす)。
+        /// </summary>
+        private void TakeOverFailedSong()
+        {
+            if (Session == null || !IsOwner()) return;
+            if (!Session.AutoAdvance) return;
+            if (!Session.IsPlaying || !Session.HasCurrent) return;
+            if (Session.IsHolding) return;
+
+            UdonVideoBackend active = ActiveBackend();
+            if (active == null || !active.HasError || active.IsLoading) return;
+            if (active.LoadedKey != Session.CurrentKey) return;
+
+            Session.NotifyError();
         }
 
         /// <summary>
@@ -490,7 +584,8 @@ namespace SmartMediaPlatform.World.Udon
                 || Session.IsPlaying != _playing
                 || Session.PeekNextIndex() != _nextMedia
                 || QueueChanged()
-                || ExternalChanged())
+                || ExternalChanged()
+                || Session.ArtistScope != _artistScope)
             {
                 Capture();
             }

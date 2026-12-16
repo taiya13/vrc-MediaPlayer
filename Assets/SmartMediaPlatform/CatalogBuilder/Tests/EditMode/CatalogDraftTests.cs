@@ -29,6 +29,117 @@ namespace SmartMediaPlatform.CatalogBuilder.Tests
             return draft;
         }
 
+        // ───────── 並びを確定する(2026-12-15)─────────
+
+        [Test]
+        public void ApplyOrderReordersTheItems()
+        {
+            var draft = Draft(Item("a", "A", "u1"), Item("b", "B", "u2"), Item("c", "C", "u3"));
+
+            Assert.IsTrue(draft.ApplyOrder(new[] { 2, 0, 1 }));
+            Assert.AreEqual("c", draft.GetAt(0).Id);
+            Assert.AreEqual("a", draft.GetAt(1).Id);
+            Assert.AreEqual("b", draft.GetAt(2).Id);
+        }
+
+        [Test]
+        public void ApplyOrderRefusesOrdersThatLoseOrDuplicateItems()
+        {
+            var draft = Draft(Item("a", "A", "u1"), Item("b", "B", "u2"), Item("c", "C", "u3"));
+
+            Assert.IsFalse(draft.ApplyOrder(new[] { 0, 1 }));
+            Assert.IsFalse(draft.ApplyOrder(new[] { 0, 0, 1 }));
+            Assert.IsFalse(draft.ApplyOrder(new[] { 0, 1, 3 }));
+            Assert.IsFalse(draft.ApplyOrder(null));
+            Assert.AreEqual("a", draft.GetAt(0).Id);
+            Assert.AreEqual(3, draft.Count);
+        }
+
+        [Test]
+        public void GenreSortGroupsGenresThenArtistsAndPutsBlankGenresLast()
+        {
+            var x = Item("x", "Zeta", "u1"); x.Genre = "hiphop"; x.Artist = "B";
+            var y = Item("y", "Alpha", "u2"); y.Genre = ""; y.Artist = "A";
+            var z = Item("z", "Beta", "u3"); z.Genre = "AOR"; z.Artist = "C";
+            var w = Item("w", "Alpha", "u4"); w.Genre = "HipHop"; w.Artist = "A";
+            var draft = Draft(x, y, z, w);
+
+            int[] order = CatalogSortOrder.Apply(draft.Items, new[] { 0, 1, 2, 3 }, CatalogSortOrder.Genre, false);
+            Assert.IsTrue(draft.ApplyOrder(order));
+
+            Assert.AreEqual("z", draft.GetAt(0).Id);   // AOR
+            Assert.AreEqual("w", draft.GetAt(1).Id);   // hiphop / A
+            Assert.AreEqual("x", draft.GetAt(2).Id);   // hiphop / B
+            Assert.AreEqual("y", draft.GetAt(3).Id);   // ジャンル無しは最後
+        }
+
+        private static string Ids(CatalogDraft draft)
+        {
+            string text = "";
+            for (int i = 0; i < draft.Count; i++) text += draft.GetAt(i).Id;
+            return text;
+        }
+
+        private static CatalogDraft Letters(string ids)
+        {
+            var draft = new CatalogDraft();
+            foreach (char c in ids) draft.Add(Item(c.ToString(), c.ToString(), "u" + c));
+            return draft;
+        }
+
+        [Test]
+        public void CheckedItemsMoveTogetherToTheTopOrBottom()
+        {
+            var draft = Letters("abcdef");
+            Assert.AreEqual(0, draft.MoveItemsTo(new[] { 4, 1 }, 0));
+            Assert.AreEqual("beacdf", Ids(draft));
+
+            draft = Letters("abcdef");
+            Assert.AreEqual(4, draft.MoveItemsTo(new[] { 0, 2 }, draft.Count));
+            Assert.AreEqual("bdefac", Ids(draft));
+        }
+
+        [Test]
+        public void CheckedItemsCanBeInsertedBeforeOrAfterAnotherItem()
+        {
+            // e の前へ(e は動かす前の位置 4)
+            var draft = Letters("abcdef");
+            Assert.AreEqual(2, draft.MoveItemsTo(new[] { 0, 1 }, 4));
+            Assert.AreEqual("cdabef", Ids(draft));
+
+            // b の後ろへ(動かす前の位置 1 の次 = 2)
+            draft = Letters("abcdef");
+            Assert.AreEqual(2, draft.MoveItemsTo(new[] { 4, 5 }, 2));
+            Assert.AreEqual("abefcd", Ids(draft));
+        }
+
+        [Test]
+        public void CheckedItemsMoveUpAndDownOneStepTogether()
+        {
+            var draft = Letters("abcdef");
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 2, 4 }, -1));
+            Assert.AreEqual("acbedf", Ids(draft));
+
+            draft = Letters("abcdef");
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 0, 1, 3 }, -1));   // 先頭の 2 つは動かない
+            Assert.AreEqual("abdcef", Ids(draft));
+
+            draft = Letters("abcdef");
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 4, 5 }, 1) == false);
+            Assert.AreEqual("abcdef", Ids(draft));
+            Assert.IsTrue(draft.MoveItemsBy(new[] { 1, 3 }, 1));
+            Assert.AreEqual("acbedf", Ids(draft));
+        }
+
+        [Test]
+        public void MovingNothingChangesNothing()
+        {
+            var draft = Letters("abc");
+            Assert.AreEqual(-1, draft.MoveItemsTo(new int[0], 0));
+            Assert.IsFalse(draft.MoveItemsBy(null, 1));
+            Assert.AreEqual("abc", Ids(draft));
+        }
+
         // ───────── 作りかけを許す ─────────
 
         [Test]

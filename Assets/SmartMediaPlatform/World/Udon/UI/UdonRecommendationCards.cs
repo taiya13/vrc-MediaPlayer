@@ -36,6 +36,34 @@ namespace SmartMediaPlatform.World.Udon.UI
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonRecommendationCards : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         [Tooltip("表示用データの窓口")]
         public UdonCatalogStore Store;
 
@@ -229,10 +257,10 @@ namespace SmartMediaPlatform.World.Udon.UI
 
         private string DescribeEmptyReason()
         {
-            if (_emptyReason == EmptyNothingPlaying) return "曲を再生すると、おすすめがここに出ます";
-            if (_emptyReason == EmptyCatalogTooSmall) return "曲がもっと増えると、おすすめが出るようになります";
-            if (_emptyReason == EmptyNoEngine) return "おすすめの仕組みが見つかりませんでした";
-            return "いまはおすすめが見つかりませんでした";
+            if (_emptyReason == EmptyNothingPlaying) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KCardsNothing, "曲を再生すると、おすすめがここに出ます");
+            if (_emptyReason == EmptyCatalogTooSmall) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KCardsSmall, "曲がもっと増えると、おすすめが出るようになります");
+            if (_emptyReason == EmptyNoEngine) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KCardsNoEngine, "おすすめの仕組みが見つかりませんでした");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KCardsNone, "いまはおすすめが見つかりませんでした");
         }
 
         /// <summary>
@@ -283,9 +311,9 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (Reasons != null && card < Reasons.Length && Reasons[card] != null)
             {
-                Reasons[card].text = Recommendation != null
-                    ? Recommendation.DescribeReason(reason)
-                    : "おすすめ";
+                // 理由の文はおすすめの仕組みが日本語で作るので、ここで言い換える(2026-12-15)。
+                string why = Recommendation != null ? Recommendation.DescribeReason(reason) : "おすすめ";
+                Reasons[card].text = Localizer != null ? Localizer.FromJa(why) : why;
             }
         }
 

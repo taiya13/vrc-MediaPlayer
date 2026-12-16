@@ -81,6 +81,107 @@ namespace SmartMediaPlatform.CatalogBuilder
             return true;
         }
 
+        /// <summary>
+        /// <b>中身を、渡した並びに入れ替える。</b>2026-12-15。
+        /// <paramref name="order"/> は「新しい順に、元の位置を並べたもの」
+        /// (<see cref="CatalogSortOrder.Apply"/> の結果をそのまま渡せる)。
+        /// 全部の位置がちょうど 1 回ずつ入っていなければ、何もせず false(曲が消えたり増えたりしないように)。
+        /// </summary>
+        public bool ApplyOrder(int[] order)
+        {
+            if (order == null || order.Length != _items.Count) return false;
+
+            var seen = new bool[_items.Count];
+            for (int i = 0; i < order.Length; i++)
+            {
+                int at = order[i];
+                if (at < 0 || at >= _items.Count || seen[at]) return false;
+                seen[at] = true;
+            }
+
+            var reordered = new List<CatalogDraftItem>(_items.Count);
+            for (int i = 0; i < order.Length; i++) reordered.Add(_items[order[i]]);
+
+            _items.Clear();
+            _items.AddRange(reordered);
+            return true;
+        }
+
+        /// <summary>
+        /// <b>選んだ曲をまとめて、<paramref name="insertAt"/> の位置へ動かす。</b>2026-12-15。
+        /// 選んだ曲どうしの並びは保ちます。<paramref name="insertAt"/> は「動かす前の並び」での位置で、
+        /// その位置にある曲の前に入ります(<see cref="Count"/> なら末尾)。
+        /// 返すのは、動かしたあとの先頭の位置(動かせなければ -1)。
+        /// </summary>
+        public int MoveItemsTo(int[] positions, int insertAt)
+        {
+            bool[] picked = Picked(positions);
+            if (picked == null) return -1;
+            if (insertAt < 0) insertAt = 0;
+            if (insertAt > _items.Count) insertAt = _items.Count;
+
+            var moving = new List<CatalogDraftItem>();
+            var rest = new List<CatalogDraftItem>();
+            int restInsert = 0;
+            for (int i = 0; i < _items.Count; i++)
+            {
+                if (picked[i]) moving.Add(_items[i]);
+                else
+                {
+                    rest.Add(_items[i]);
+                    if (i < insertAt) restInsert++;
+                }
+            }
+
+            rest.InsertRange(restInsert, moving);
+            _items.Clear();
+            _items.AddRange(rest);
+            return restInsert;
+        }
+
+        /// <summary>
+        /// 選んだ曲をまとめて 1 つ上(<paramref name="delta"/> = -1)か下(+1)へ。
+        /// すでに端にある曲は動かず、ほかの選んだ曲はその隣まで詰めます。動いたら true。
+        /// </summary>
+        public bool MoveItemsBy(int[] positions, int delta)
+        {
+            bool[] picked = Picked(positions);
+            if (picked == null || (delta != -1 && delta != 1)) return false;
+
+            bool moved = false;
+            int count = _items.Count;
+            for (int step = 0; step < count; step++)
+            {
+                int i = delta < 0 ? step : count - 1 - step;
+                int target = i + delta;
+                if (!picked[i] || target < 0 || target >= count || picked[target]) continue;
+
+                var item = _items[i];
+                _items[i] = _items[target];
+                _items[target] = item;
+                picked[target] = true;
+                picked[i] = false;
+                moved = true;
+            }
+            return moved;
+        }
+
+        private bool[] Picked(int[] positions)
+        {
+            if (positions == null || positions.Length == 0) return null;
+
+            var picked = new bool[_items.Count];
+            bool any = false;
+            for (int i = 0; i < positions.Length; i++)
+            {
+                int at = positions[i];
+                if (at < 0 || at >= _items.Count) continue;
+                picked[at] = true;
+                any = true;
+            }
+            return any ? picked : null;
+        }
+
         /// <summary>複製して真下に置く。似た項目を続けて作るときに使う。</summary>
         public int Duplicate(int index)
         {

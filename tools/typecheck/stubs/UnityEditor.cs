@@ -77,6 +77,7 @@ namespace UnityEditor
     {
         public static void RecordObject(UnityEngine.Object o, string name) { }
         public static void RegisterCreatedObjectUndo(UnityEngine.Object o, string name) { }
+        public static void RegisterFullObjectHierarchyUndo(UnityEngine.Object o, string name) { }
         public static T AddComponent<T>(GameObject go) where T : Component { return default(T); }
         public static Component AddComponent(GameObject go, Type type) { return null; }
         public static void DestroyObjectImmediate(UnityEngine.Object o) { }
@@ -89,7 +90,9 @@ namespace UnityEditor
         public static GameObject SaveAsPrefabAssetAndConnect(GameObject root, string path, InteractionMode mode) { return null; }
         public static GameObject InstantiatePrefab(UnityEngine.Object asset) { return null; }
         public static bool IsPartOfPrefabAsset(UnityEngine.Object o) { return false; }
+        public static void RecordPrefabInstancePropertyModifications(UnityEngine.Object o) { }
     }
+    public class SceneView { public static SceneView lastActiveSceneView; public Vector3 pivot { get; set; } }
     public enum InteractionMode { AutomatedAction, UserAction }
 
     [AttributeUsage(AttributeTargets.Method)]
@@ -288,6 +291,20 @@ namespace UnityEditor
         public string assetPath { get; set; }
         public void SaveAndReimport() { }
         public static AssetImporter GetAtPath(string path) { return null; }
+    }
+
+    public struct AudioImporterSampleSettings
+    {
+        public UnityEngine.AudioClipLoadType loadType;
+        public UnityEngine.AudioCompressionFormat compressionFormat;
+        public float quality;
+    }
+
+    public class AudioImporter : AssetImporter
+    {
+        public AudioImporterSampleSettings defaultSampleSettings { get; set; }
+        public bool loadInBackground { get; set; }
+        public bool forceToMono { get; set; }
     }
 
     public class TextureImporter : AssetImporter

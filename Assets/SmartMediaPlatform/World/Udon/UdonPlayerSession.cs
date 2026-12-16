@@ -351,6 +351,7 @@ namespace SmartMediaPlatform.World.Udon
             if (!HasCurrent) return false;
 
             _isPlaying = false;
+            _holding = false;
 
             // 混ぜている最中に止められたら、混ぜるのもやめる。
             if (Crossfade != null) Crossfade.CancelFade();
@@ -457,6 +458,9 @@ namespace SmartMediaPlatform.World.Udon
             }
 
             _consecutiveErrors = 0;
+
+            // 人が選んだ曲のアーティストを、次に選ぶときの「元のアーティスト」にし直す。
+            _homeArtist = "";
             return MoveTo(catalogIndex);
         }
 
@@ -638,6 +642,9 @@ namespace SmartMediaPlatform.World.Udon
         {
             _consecutiveErrors = 0;
 
+            // 実際に鳴ったので、待つのをやめる(あとは動画の終わりで進む)。
+            _holding = false;
+
             // ── 実際に鳴り始めたときだけ履歴に積む(Phase7-8)。
             //
             //    <b>「読み込みを頼んだ」ではなく「鳴った」で数えます。</b>
@@ -756,6 +763,12 @@ namespace SmartMediaPlatform.World.Udon
             if (!AutoAdvance) return;
             EnsureInitialized();
 
+            // ── 持ち主の手元で失敗しても、曲を飛ばさずに曲の長さぶん待つ(2026-12-15)。
+            //    YouTube に止められるかは人によって違うので、ほかの人は聞けているかもしれない。
+            //    待っている間、持ち主の手元では BGM が流れます(UdonFallbackAudio)。
+            //    続けて失敗しても、曲の長さぶん待ってから進むので、読み込みが空回りしません。
+            if (BeginHold()) return;
+
             _consecutiveErrors++;
 
             if (MaxConsecutiveErrors > 0 && _consecutiveErrors > MaxConsecutiveErrors)
@@ -777,6 +790,109 @@ namespace SmartMediaPlatform.World.Udon
 
             _isPlaying = false;
             _exhausted = true;
+        }
+
+        // ───────── 失敗した曲を待つ(2026-12-15)─────────
+
+        [Tooltip("持ち主の手元で動画が再生できなかったとき、曲を飛ばさずに曲の長さぶん待つ。"
+                 + "ほかの人の手元では流れているかもしれないため。URL と長さの分からない曲は今までどおり飛ばす")]
+        public bool HoldFailedSongs = true;
+
+        private bool _holding;
+        private int _holdIndex = -1;
+        private float _holdElapsed;
+        private float _holdLastTick;
+        private bool _holdTickScheduled;
+
+        /// <summary>失敗した曲を、飛ばさずに待っているところか。</summary>
+        public bool IsHolding
+        {
+            get { return _holding && _holdIndex == _currentIndex && !IsExternal; }
+        }
+
+        /// <summary>待つ形に入れたら true(入れなければ今までどおり飛ばす)。</summary>
+        private bool BeginHold()
+        {
+            if (IsHolding) return true;     // 同じ曲の失敗が重ねて届いた
+
+            int duration = Store != null && _currentIndex >= 0 ? Store.GetDurationSeconds(_currentIndex) : 0;
+            if (!ShouldHold(HoldFailedSongs, IsExternal, _currentIndex, duration)) return false;
+
+            _holding = true;
+            _holdIndex = _currentIndex;
+            _holdElapsed = 0f;
+            _holdLastTick = Time.time;
+
+            Debug.LogWarning("[UdonPlayerSession] 動画を再生できませんでした。曲を飛ばさずに "
+                             + duration + " 秒待ちます(ほかの人の手元では流れているかもしれないため)。",
+                             gameObject);
+
+            ScheduleHoldTick();
+            return true;
+        }
+
+        private void ScheduleHoldTick()
+        {
+            if (_holdTickScheduled) return;
+            _holdTickScheduled = true;
+            SendCustomEventDelayedSeconds(nameof(_HoldTick), 1f);
+        }
+
+        /// <summary>待っている間、1 秒ごとに呼ばれる。曲の長さぶん待ったら次へ進む。</summary>
+        public void _HoldTick()
+        {
+            _holdTickScheduled = false;
+            if (!_holding) return;
+
+            // 曲が変わった・URL になった・止めた —— もう待つ理由が無い。
+            if (!IsHolding)
+            {
+                _holding = false;
+                return;
+            }
+
+            float now = Time.time;
+            _holdElapsed = Advance(_holdElapsed, now - _holdLastTick, _isPlaying);
+            _holdLastTick = now;
+
+            int duration = Store != null ? Store.GetDurationSeconds(_currentIndex) : 0;
+            if (IsOver(_holdElapsed, duration))
+            {
+                _holding = false;
+                NotifyEnded();
+                return;
+            }
+
+            ScheduleHoldTick();
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.FailureHoldModel.ShouldHold"/> の写し。
+        /// </summary>
+        public bool ShouldHold(bool enabled, bool isExternal, int currentIndex, int durationSeconds)
+        {
+            if (!enabled) return false;
+            if (isExternal) return false;
+            if (currentIndex < 0) return false;
+            return durationSeconds > 0;
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.FailureHoldModel.Advance"/> の写し。
+        /// </summary>
+        public float Advance(float elapsed, float deltaSeconds, bool playing)
+        {
+            if (!playing) return elapsed;
+            if (deltaSeconds <= 0f) return elapsed;
+            return elapsed + deltaSeconds;
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.FailureHoldModel.IsOver"/> の写し。
+        /// </summary>
+        public bool IsOver(float elapsed, int durationSeconds)
+        {
+            return elapsed >= durationSeconds;
         }
 
         // ───────── 同期(Phase5-4)─────────
@@ -891,6 +1007,9 @@ namespace SmartMediaPlatform.World.Udon
         /// </summary>
         private int PickRecommendation()
         {
+            // 「このアーティストだけ流す」の間は、おすすめではなくそのアーティストの曲から選ぶ。
+            if (IsScoped(_artistScope)) return PickFromArtist();
+
             if (Recommendation == null || Store == null) return -1;
 
             int seed = ResolveSeedIndex();
@@ -909,20 +1028,54 @@ namespace SmartMediaPlatform.World.Udon
                 seedId, _queueCount + RecentSkipDepth + 8, _queue, _queueCount);
             if (count <= 0) return -1;
 
+            // ── 元のアーティストを優先する(2026-12-13)。
+            //    ほかのアーティストへ寄り道しても、元のアーティストへ戻ってくる。
+            //    元のアーティストを聴き尽くしたら、ほかへ移ってそこを新しい「元」にする。
+            //    選べなかったときは、下の今までの選び方に任せます。
+            if (PreferSameArtist)
+            {
+                int flow = PickWithArtistFlow(count, seed);
+                if (flow >= 0) return flow;
+            }
+
+            // ── 0 周目:<b>できるだけ、いまの曲と同じジャンル</b>から選ぶ(2026-12-08)。
+            //
+            //    上位から等確率で引くだけだと、同じジャンルの曲が少ないカタログでは
+            //    「hiphop を聴いていたのに次が AOR」になりやすい(実機で報告あり)。
+            //    同じジャンルがおすすめの上位に無ければ、カタログ全体の同じジャンルから引きます。
+            //    どちらにも無いときだけ、今までどおりジャンルを問わずに選びます。
+            if (KeepGenre)
+            {
+                string genre = Store.GetGenre(seed);
+                if (!IsBlankGenre(genre))
+                {
+                    int same = PickRandomUsable(count, true, genre);
+                    if (same >= 0) return same;
+
+                    same = PickSameGenreFromCatalog(genre);
+                    if (same >= 0) return same;
+
+                    // 同じジャンルを全部さっき聴いてしまったら、<b>いちばん前に聴いた曲</b>へ戻る。
+                    // ジャンルを変えるより、少し前の曲が流れるほうが「同じ雰囲気」が続く。
+                    same = PickSameGenreLongestAgo(genre);
+                    if (same >= 0) return same;
+                }
+            }
+
             // ── 1 周目:さっき聴いたばかりのものを避けて、<b>ランダムに</b>選ぶ。
             //
             //    <b>先頭から順に選んではいけません。</b>
             //    「A に似ている B」は、たいてい「B に似ている A」でもあるので、
             //    いつも 1 位を取ると A → B → A → B と往復します。
             //    直近に聴いたものを避けたうえで、残りから等確率で引きます。
-            int pick = PickRandomUsable(count, true);
+            int pick = PickRandomUsable(count, true, "");
             if (pick >= 0) return pick;
 
             // ── 2 周目:それでも見つからないなら、さっき聴いたものも許す。
             //
             //    曲が少ないカタログでは、避けているだけで候補が尽きます。
             //    <b>止まるより、少し前に聴いた曲でも流れ続けるほうがまし</b>です。
-            pick = PickRandomUsable(count, false);
+            pick = PickRandomUsable(count, false, "");
             if (pick >= 0) return pick;
 
             // ── 3 周目:おすすめが 1 件も使えないときは、カタログから引く。
@@ -942,7 +1095,7 @@ namespace SmartMediaPlatform.World.Udon
         /// (<see cref="SmartMediaPlatform.Recommendation.UdonModel.RecommendationScoringModel.TakeAsRandomPick"/>
         /// の写しです)。
         /// </summary>
-        private int PickRandomUsable(int count, bool avoidRecent)
+        private int PickRandomUsable(int count, bool avoidRecent, string genre)
         {
             int seen = 0;
             int chosen = -1;
@@ -952,12 +1105,248 @@ namespace SmartMediaPlatform.World.Udon
                 int candidate = Recommendation.GetResultIndex(i);
                 if (!IsUsableRecommendation(candidate)) continue;
                 if (avoidRecent && WasPlayedRecently(candidate)) continue;
+                if (!IsBlankGenre(genre) && !SameGenre(Store.GetGenre(candidate), genre)) continue;
 
                 seen++;
                 if (seen <= 1 || Random.Range(0, seen) == 0) chosen = candidate;
             }
 
             return chosen;
+        }
+
+        // ───────── 元のアーティストへ戻る(2026-12-13)─────────
+
+        [Tooltip("おすすめで次を選ぶとき、人が選んだ曲のアーティストを優先する。"
+                 + "ほかのアーティストを挟みつつ、元のアーティストへ戻ってくる")]
+        public bool PreferSameArtist = true;
+
+        [Tooltip("元のアーティストが 2 曲続いたあと、もう 1 曲続ける割合(%)。"
+                 + "寄り道したあとは必ず戻って 2 曲は続け、4 曲続いたら必ず 1 回寄り道する")]
+        [Range(0, 100)]
+        public int SameArtistPercent = 50;
+
+        // 人が曲を選んだときのアーティスト。空なら、次に選ぶときにいまの曲のアーティストにする。
+        private string _homeArtist = "";
+
+        /// <summary>いま優先している「元のアーティスト」。無ければ空。</summary>
+        public string HomeArtist
+        {
+            get { return _homeArtist == null ? "" : _homeArtist; }
+        }
+
+        /// <summary>
+        /// 元のアーティストを優先して 1 曲選ぶ。選べなければ -1(今までの選び方に任せる)。
+        /// </summary>
+        private int PickWithArtistFlow(int count, int seed)
+        {
+            if (Store == null) return -1;
+
+            if (!IsScoped(_homeArtist))
+            {
+                string seedArtist = Store.GetArtist(seed);
+                _homeArtist = seedArtist == null ? "" : seedArtist;
+            }
+
+            // アーティストが分からない曲なら、今までどおり。
+            if (!IsScoped(_homeArtist)) return -1;
+
+            string genre = KeepGenre ? Store.GetGenre(seed) : "";
+
+            int home = PickHomeArtistSong(genre);
+            if (home < 0)
+            {
+                // 元のアーティストを聴き尽くした。ほかへ移り、移った先を新しい「元」にする。
+                int moved = PickOtherArtistSong(count, genre);
+                if (moved >= 0) _homeArtist = Store.GetArtist(moved);
+                return moved;
+            }
+
+            bool wantHome = WantHomeArtist(HomeArtistRun(seed), Random.Range(0, 100), SameArtistPercent);
+            if (wantHome) return home;
+
+            // 寄り道する。ほかのアーティストが見つからなければ、元のアーティストのまま。
+            int other = PickOtherArtistSong(count, genre);
+            return other >= 0 ? other : home;
+        }
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.MinHomeRun"/> の写し。
+        /// </summary>
+        public const int MinHomeRun = 2;
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.MaxHomeRun"/> の写し。
+        /// </summary>
+        public const int MaxHomeRun = 4;
+
+        /// <summary>
+        /// <see cref="SmartMediaPlatform.World.UdonModel.ArtistFlowModel.WantHomeArtist"/> の写し。
+        /// </summary>
+        public bool WantHomeArtist(int homeRun, int roll, int homePercent)
+        {
+            // 寄り道した(いまの曲が元のアーティストではない)なら、戻る。
+            // 戻ったばかりなら、もう少し続ける(2026-12-13 実機で「交互になる」と報告)。
+            if (homeRun < MinHomeRun) return true;
+
+            // 続きすぎたら、いったんほかへ。同じアーティストばかりにしないため。
+            if (homeRun >= MaxHomeRun) return false;
+
+            return roll < homePercent;
+        }
+
+        /// <summary>いまの曲までで、元のアーティストが何曲続いているか(いまの曲が違えば 0)。</summary>
+        private int HomeArtistRun(int seed)
+        {
+            if (!InArtistScope(Store.GetArtist(seed), _homeArtist)) return 0;
+
+            int run = 1;
+
+            // いまの曲は履歴に入っていない。URL を流している間は、種が履歴のいちばん後ろ。
+            int from = _currentIndex >= 0 ? _historyCount - 1 : _historyCount - 2;
+            for (int i = from; i >= 0 && run < MaxHomeRun; i--)
+            {
+                if (!InArtistScope(Store.GetArtist(_history[i]), _homeArtist)) break;
+                run++;
+            }
+            return run;
+        }
+
+        /// <summary>
+        /// 元のアーティストの曲を 1 つ引く(さっき聴いた曲・いまの曲・再生予定は避ける)。
+        /// ジャンルをそろえる設定なら、同じジャンルの曲だけ。無ければ「聴き尽くした」扱い。
+        /// </summary>
+        private int PickHomeArtistSong(string genre)
+        {
+            return PickCatalogByArtist(genre, true);
+        }
+
+        /// <summary>
+        /// 元のアーティスト以外の曲を 1 つ引く。おすすめの上位を先に見て、無ければカタログ全体から。
+        /// </summary>
+        private int PickOtherArtistSong(int count, string genre)
+        {
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < count; i++)
+            {
+                int candidate = Recommendation.GetResultIndex(i);
+                if (!IsUsableRecommendation(candidate)) continue;
+                if (WasPlayedRecently(candidate)) continue;
+                if (InArtistScope(Store.GetArtist(candidate), _homeArtist)) continue;
+                if (!IsBlankGenre(genre) && !SameGenre(Store.GetGenre(candidate), genre)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = candidate;
+            }
+            if (chosen >= 0) return chosen;
+
+            return PickCatalogByArtist(genre, false);
+        }
+
+        /// <summary>
+        /// カタログから 1 曲引く。<paramref name="home"/> なら元のアーティストの曲、違えばそれ以外。
+        /// <paramref name="genre"/> が空ならジャンルを問わない。
+        /// </summary>
+        private int PickCatalogByArtist(string genre, bool home)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!IsUsableRecommendation(i)) continue;
+                if (WasPlayedRecently(i)) continue;
+                if (InArtistScope(Store.GetArtist(i), _homeArtist) != home) continue;
+                if (!IsBlankGenre(genre) && !SameGenre(Store.GetGenre(i), genre)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = i;
+            }
+
+            return chosen;
+        }
+
+        [Tooltip("おすすめで次を選ぶとき、できるだけいまの曲と同じジャンルにする。"
+                 + "切ると、ジャンルを問わずおすすめの上位から選ぶ(いろいろ聴きたいとき)")]
+        public bool KeepGenre = true;
+
+        /// <summary>
+        /// カタログ全体から、同じジャンルの曲を 1 つ引く(さっき聴いた曲・いまの曲・再生予定は避ける)。
+        /// おすすめの上位に同じジャンルが無かったときに使います。
+        /// </summary>
+        private int PickSameGenreFromCatalog(string genre)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!IsUsableRecommendation(i)) continue;
+                if (WasPlayedRecently(i)) continue;
+                if (!SameGenre(Store.GetGenre(i), genre)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = i;
+            }
+
+            return chosen;
+        }
+
+        /// <summary>
+        /// 同じジャンルの曲のうち、<b>いちばん前に聴いた曲</b>を選ぶ(いまの曲・再生予定は避ける)。
+        /// 同じジャンルの曲が少なく、全部さっき聴いたときに使います。
+        /// </summary>
+        private int PickSameGenreLongestAgo(string genre)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int chosen = -1;
+            int chosenLastPlayed = int.MaxValue;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!IsUsableRecommendation(i)) continue;
+                if (!SameGenre(Store.GetGenre(i), genre)) continue;
+
+                int lastPlayed = LastPlayedAt(i);
+                if (lastPlayed < chosenLastPlayed)
+                {
+                    chosen = i;
+                    chosenLastPlayed = lastPlayed;
+                }
+            }
+
+            return chosen;
+        }
+
+        /// <summary>履歴でいちばん新しく聴いた位置。聴いていなければ -1(いちばん前扱い)。</summary>
+        private int LastPlayedAt(int catalogIndex)
+        {
+            for (int i = _historyCount - 1; i >= 0; i--)
+            {
+                if (_history[i] == catalogIndex) return i;
+            }
+            return -1;
+        }
+
+        private bool IsBlankGenre(string genre)
+        {
+            return genre == null || genre.Trim().Length == 0;
+        }
+
+        /// <summary>同じジャンルか(前後の空白・大文字小文字は無視)。</summary>
+        private bool SameGenre(string a, string b)
+        {
+            if (IsBlankGenre(a) || IsBlankGenre(b)) return false;
+            return a.Trim().ToLower() == b.Trim().ToLower();
         }
 
         /// <summary>
@@ -984,10 +1373,134 @@ namespace SmartMediaPlatform.World.Udon
             return chosen;
         }
 
+        // ───────── このアーティストだけ流す(2026-12-07)─────────
+        //
+        // 限定している間は、<b>再生予定が空になったときの次の曲</b>(おすすめ・▶▶・重ねるときの次)を
+        // そのアーティストの曲から選びます。人が再生予定に入れた曲は、今までどおり先に流れます。
+        // 同期で全員にそろえます(<see cref="UdonSyncCoordinator"/>)。
+
+        // 限定しているアーティスト。空なら限定していない。
+        private string _artistScope = "";
+
+        /// <summary>限定しているアーティスト。空なら限定していない。</summary>
+        public string ArtistScope { get { return _artistScope; } }
+
+        /// <summary>アーティストを限定しているか。</summary>
+        public bool IsArtistScoped { get { return IsScoped(_artistScope); } }
+
+        /// <summary>
+        /// <b>アーティストを限定する(空で解除)。</b>
+        /// 裏で読んでいた次の曲が別のアーティストなら、読み直してもらいます。
+        /// </summary>
+        public void SetArtistScope(string artist)
+        {
+            _artistScope = artist == null ? "" : artist.Trim();
+
+            // 取っておいた「次」は、限定する前に選んだものなので捨てる。
+            _reservedNext = -1;
+            _reservedFor = -2;
+
+            if (Crossfade != null) Crossfade.NotifyQueueChanged();
+        }
+
+        /// <summary>同期で届いた限定をそのまま当てる(持ち主以外の手元)。</summary>
+        public void ApplySyncedArtistScope(string artist)
+        {
+            string value = artist == null ? "" : artist;
+            if (value == _artistScope) return;
+
+            _artistScope = value;
+            _reservedNext = -1;
+            _reservedFor = -2;
+        }
+
+        /// <summary>
+        /// <b>このアーティストだけ流し始める。</b>いま鳴っているのがそのアーティストの曲ならそのまま続け、
+        /// そうでなければ(何も鳴っていない・URL・別の人)そのアーティストの曲をすぐ流します。
+        /// </summary>
+        /// <returns>そのアーティストの曲が鳴っている(鳴らし始めた)なら true。曲が無ければ false。</returns>
+        public bool PlayArtistOnly(string artist)
+        {
+            EnsureInitialized();
+            SetArtistScope(artist);
+            if (!IsScoped(_artistScope)) return false;
+
+            if (_currentIndex >= 0 && InArtistScope(Store.GetArtist(_currentIndex), _artistScope))
+            {
+                if (_isPlaying) return true;
+                return Play();
+            }
+
+            int pick = PickFromArtist();
+            if (pick < 0) return false;
+
+            _consecutiveErrors = 0;
+            return MoveTo(pick);
+        }
+
+        /// <summary>
+        /// 限定しているアーティストの曲から 1 つを等確率で選ぶ。
+        /// 1 周目はさっき聴いた曲を避け、2 周目は許し、3 周目はいまの曲も許す(1 曲しか無い人のため)。
+        /// </summary>
+        private int PickFromArtist()
+        {
+            int pick = PickFromArtistPass(true, false);
+            if (pick >= 0) return pick;
+
+            pick = PickFromArtistPass(false, false);
+            if (pick >= 0) return pick;
+
+            return PickFromArtistPass(false, true);
+        }
+
+        private int PickFromArtistPass(bool avoidRecent, bool allowCurrent)
+        {
+            if (Store == null || Store.Catalog == null) return -1;
+
+            int total = Store.Catalog.Count;
+            int seen = 0;
+            int chosen = -1;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (!InArtistScope(Store.GetArtist(i), _artistScope)) continue;
+                if (!allowCurrent && i == _currentIndex) continue;
+                if (IndexInQueue(i) >= 0) continue;
+                if (avoidRecent && WasPlayedRecently(i)) continue;
+
+                seen++;
+                if (seen <= 1 || Random.Range(0, seen) == 0) chosen = i;
+            }
+
+            return chosen;
+        }
+
+        // ── 以下 3 つは SmartMediaPlatform.World.UdonModel.ArtistScopeModel の写しです。
+
+        private string NormalizeArtist(string artist)
+        {
+            if (artist == null) return "";
+            return artist.Trim().ToLower();
+        }
+
+        private bool IsScoped(string scope)
+        {
+            return NormalizeArtist(scope).Length > 0;
+        }
+
+        private bool InArtistScope(string artist, string scope)
+        {
+            string wanted = NormalizeArtist(scope);
+            if (wanted.Length == 0) return true;
+
+            return NormalizeArtist(artist) == wanted;
+        }
+
         /// <summary>おすすめとして使えるか(カタログにあり、いま鳴っておらず、予定にも無い)。</summary>
         private bool IsUsableRecommendation(int candidate)
         {
             if (!IsInCatalog(candidate)) return false;
+            if (!InArtistScope(Store.GetArtist(candidate), _artistScope)) return false;
             if (candidate == _currentIndex) return false;
             if (IndexInQueue(candidate) >= 0) return false;
             return true;

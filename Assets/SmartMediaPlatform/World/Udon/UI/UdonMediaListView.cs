@@ -43,6 +43,34 @@ namespace SmartMediaPlatform.World.Udon.UI
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonMediaListView : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         /// <summary>カタログの一覧(絞り込み済み)。</summary>
         public const int SourceLibrary = 0;
 
@@ -87,6 +115,13 @@ namespace SmartMediaPlatform.World.Udon.UI
 
         [Tooltip("その「すべて」に出す文字")]
         public string AllArtistsLabel = "すべて";
+
+        [Header("このアーティストだけ流す(2026-12-07。曲の一覧だけ)")]
+        [Tooltip("「〇〇だけ流す」ボタン。アーティストを選んでいるか、限定中のときだけ出す。空でも動く")]
+        public GameObject ArtistScopeButton;
+
+        [Tooltip("そのボタンの文字")]
+        public Text ArtistScopeLabel;
 
         [Header("好み(Phase7-8)")]
         [Tooltip("お気に入り・履歴の持ち主。空だと ♥ と履歴タブが動かない")]
@@ -634,6 +669,65 @@ namespace SmartMediaPlatform.World.Udon.UI
             }
         }
 
+        // ───────── このアーティストだけ流す(2026-12-07)─────────
+
+        /// <summary>
+        /// <b>「〇〇だけ流す」ボタンが押された。</b>
+        /// 限定中なら解除、そうでなければレールで選んでいるアーティストに限定して流し始めます。
+        /// 判断は Session がします。ここは窓口へ頼むだけです。
+        /// </summary>
+        public void ToggleArtistScope()
+        {
+            if (Controller == null || Session == null) return;
+
+            if (Session.IsArtistScoped)
+            {
+                string was = Session.ArtistScope;
+                ReportScope(Controller.ClearArtistScope(),
+                            Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KScopeStopped, "「{0}」だけ流すのをやめました。次からはおすすめで流れます。", was), "");
+                return;
+            }
+
+            string artist = ArtistFilter == null ? "" : ArtistFilter;
+            if (artist.Length == 0) return;
+
+            ReportScope(Controller.PlayArtistOnly(artist),
+                        Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KScopeStarted, "「{0}」の曲だけを流します。", artist),
+                        Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KScopeNotFound, "「{0}」の曲が見つかりませんでした。", artist));
+        }
+
+        private void ReportScope(bool ok, string done, string failed)
+        {
+            if (Panel == null) return;
+
+            // 権限が無くて弾かれたときは、いつもの理由を出す。
+            if (!ok && Controller != null && Controller.LastDenied)
+            {
+                Report(false, "", "");
+                return;
+            }
+
+            if (ok) Panel.SetStatus(done);
+            else if (failed.Length > 0) Panel.SetStatus(failed);
+        }
+
+        private void RefreshArtistScopeButton()
+        {
+            if (ArtistScopeButton == null) return;
+
+            bool scoped = Session != null && Session.IsArtistScoped;
+            bool picked = ArtistFilter != null && ArtistFilter.Length > 0 && ArtistFilter != "(不明)";
+
+            SetActive(ArtistScopeButton, scoped || picked);
+            if (ArtistScopeLabel == null) return;
+
+            string label = scoped
+                ? Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KScopeStopButton, "「{0}」だけ流すのをやめる", Session.ArtistScope)
+                : Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KScopeStartButton, "▶ {0} だけ流す", ArtistFilter);
+
+            if (ArtistScopeLabel.text != label) ArtistScopeLabel.text = label;
+        }
+
         /// <summary>選んでいるアーティストの曲か(選んでいなければ全部通す)。</summary>
         private bool PassesArtistFilter(int catalogIndex)
         {
@@ -698,7 +792,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (SearchResultText == null) return;
 
-            string label = searching ? SongCount() + " 曲が見つかりました" : "";
+            string label = searching ? Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSearchFound, "{0} 曲が見つかりました", "" + SongCount()) : "";
             if (SearchResultText.text != label) SearchResultText.text = label;
         }
 
@@ -877,8 +971,12 @@ namespace SmartMediaPlatform.World.Udon.UI
                             bool expanded = Source != SourceArtist
                                             && !IsCollapsed(_viewName[position]);
 
+                            string headerName = _viewIndex[position] < 0 && _viewName[position] == AllArtistsLabel
+                                ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAllArtists, AllArtistsLabel)
+                                : _viewName[position];
+
                             target.ShowHeader(
-                                _viewName[position], _viewSize[position], expanded,
+                                headerName, Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KRailCount, "{0} 曲", "" + _viewSize[position]), expanded,
                                 IsPickedArtist(position, _viewName[position]));
                             continue;
                         }
@@ -977,18 +1075,18 @@ namespace SmartMediaPlatform.World.Udon.UI
 
                 if (position < urls)
                 {
-                    Report(Controller.PlayQueuedUrl(position), "再生", ExternalRowTitle);
+                    Report(Controller.PlayQueuedUrl(position), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActPlay, "再生"), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KExternalTitle, ExternalRowTitle));
                     return;
                 }
 
-                Report(Controller.JumpInQueue(position - urls), "移動", title);
+                Report(Controller.JumpInQueue(position - urls), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActJump, "移動"), title);
                 return;
             }
 
             int catalogIndex = _shown[row];
             if (catalogIndex < 0) return;
 
-            Report(Controller.PlayCatalogIndex(catalogIndex), "再生", title);
+            Report(Controller.PlayCatalogIndex(catalogIndex), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActPlay, "再生"), title);
         }
 
         /// <summary>2 つめのボタンが押された。Library / 関連は Queue へ追加、Queue は削除。</summary>
@@ -1012,7 +1110,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (Source == SourceQueue && Offset + row < ExternalRows())
             {
                 MarkTouched(Offset + row);
-                Report(Controller.RemoveQueuedUrl(Offset + row), "再生予定から削除", ExternalRowTitle);
+                Report(Controller.RemoveQueuedUrl(Offset + row), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActRemoveQueue, "再生予定から削除"), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KExternalTitle, ExternalRowTitle));
                 return;
             }
 
@@ -1024,14 +1122,14 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (Source == SourceQueue)
             {
-                Report(Controller.RemoveFromQueue(Offset + row - ExternalRows()), "Queue から削除", title);
+                Report(Controller.RemoveFromQueue(Offset + row - ExternalRows()), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActRemoveQueue, "再生予定から削除"), title);
                 return;
             }
 
             int catalogIndex = _shown[row];
             if (catalogIndex < 0) return;
 
-            Report(Controller.EnqueueCatalogIndex(catalogIndex), "Queue に追加", title);
+            Report(Controller.EnqueueCatalogIndex(catalogIndex), Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActAddQueue, "再生予定に追加"), title);
         }
 
         /// <summary>
@@ -1074,7 +1172,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             _builtFor = -1;
             Refresh();
 
-            Report(true, added ? "お気に入りに追加" : "お気に入りから削除", title);
+            Report(true, added ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActFavAdd, "お気に入りに追加") : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KActFavRemove, "お気に入りから削除"), title);
         }
 
         /// <summary>お気に入りの並びを次のものへ送る。</summary>
@@ -1136,7 +1234,7 @@ namespace SmartMediaPlatform.World.Udon.UI
                 false, true, "＋");
 
             bool armed = IsArmed(name);
-            target.ShowAction(armed ? "消す" : "×", armed, true);
+            target.ShowAction(armed ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDeleteArmed, "消す") : "×", armed, true);
         }
 
         private bool IsArmed(string name)
@@ -1179,7 +1277,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             if (songs.Length == 0)
             {
-                SetPanelStatus("「" + name + "」の曲はどれもカタログに見つかりません。");
+                SetPanelStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlNoneInCatalog, "「{0}」の曲はどれもカタログに見つかりません。", name));
                 return;
             }
 
@@ -1194,8 +1292,8 @@ namespace SmartMediaPlatform.World.Udon.UI
                 }
 
                 SetPanelStatus(replace
-                    ? "「" + name + "」を再生できませんでした。"
-                    : "再生予定がいっぱいか、もう全部入っています。");
+                    ? Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlCouldntPlay, "「{0}」を再生できませんでした。", name)
+                    : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KQueueFullOrDup, "再生予定がいっぱいか、もう全部入っています。"));
                 return;
             }
 
@@ -1205,12 +1303,12 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             int added = Controller.LastAdded;
             string message = replace
-                ? "「" + name + "」を再生します(" + added + " 曲)。"
-                : "「" + name + "」の " + added + " 曲を再生予定に追加しました。";
+                ? Tr2(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlPlaying, "「{0}」を再生します({1} 曲)。", name, "" + added)
+                : Tr2(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlQueued, "「{0}」の {1} 曲を再生予定に追加しました。", name, "" + added);
 
             int skipped = songs.Length - added;
-            if (skipped > 0) message += skipped + " 曲は入りませんでした(再生予定の上限か、すでに入っています)。";
-            if (missing > 0) message += missing + " 曲はカタログに見つかりません。";
+            if (skipped > 0) message += Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlSkipped, "{0} 曲は入りませんでした(再生予定の上限か、すでに入っています)。", "" + skipped);
+            if (missing > 0) message += Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlMissing, "{0} 曲はカタログに見つかりません。", "" + missing);
 
             SetPanelStatus(message);
             Refresh();
@@ -1252,7 +1350,7 @@ namespace SmartMediaPlatform.World.Udon.UI
                     _armedAt = Time.time;
                 }
 
-                SetPanelStatus("もう一度「消す」を押すと「" + name + "」を消します。");
+                SetPanelStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlConfirmDelete, "もう一度「消す」を押すと「{0}」を消します。", name));
                 Refresh();
                 return;
             }
@@ -1264,8 +1362,8 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (removed && _rememberedName == name) _rememberedName = "";
 
             SetPanelStatus(removed
-                ? "「" + name + "」を消しました。"
-                : "「" + name + "」を消せませんでした。");
+                ? Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlDeleted, "「{0}」を消しました。", name)
+                : Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlDeleteFailed, "「{0}」を消せませんでした。", name));
 
             Refresh();
         }
@@ -1308,12 +1406,13 @@ namespace SmartMediaPlatform.World.Udon.UI
             // 残したままだと、次に別のものを保存しようとしたときに、うっかり同じ名前へ上書きします。
             _clearedName = typed;
 
-            string message = "「" + name + "」" + (overwrite ? "に上書き保存しました" : "を保存しました")
-                             + "(" + Shelf.LastSavedSongs + " 曲)。";
+            string message = overwrite
+                ? Tr2(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlOverwritten, "「{0}」に上書き保存しました({1} 曲)。", name, "" + Shelf.LastSavedSongs)
+                : Tr2(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlSaved, "「{0}」を保存しました({1} 曲)。", name, "" + Shelf.LastSavedSongs);
             if (Shelf.LastTruncated)
             {
-                message += "入るのは " + SmartMediaPlatform.World.Udon.UdonPlaylistShelf.MaxSongs
-                           + " 曲までなので、残りは入れていません。";
+                message += Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlTruncated, "入るのは {0} 曲までなので、残りは入れていません。",
+                               "" + SmartMediaPlatform.World.Udon.UdonPlaylistShelf.MaxSongs);
             }
 
             SetPanelStatus(message);
@@ -1336,18 +1435,18 @@ namespace SmartMediaPlatform.World.Udon.UI
         {
             if (result == SmartMediaPlatform.World.Udon.UdonPlaylistShelf.ResultNothingToSave)
             {
-                return "保存する曲がありません。曲を再生するか、再生予定に入れてから押してください。";
+                return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSaveNothing, "保存する曲がありません。曲を再生するか、再生予定に入れてから押してください。");
             }
 
             if (result == SmartMediaPlatform.World.Udon.UdonPlaylistShelf.ResultFull)
             {
-                return "プレイリストは " + SmartMediaPlatform.World.Udon.UdonPlaylistShelf.MaxPlaylists
-                       + " 本までです。どれかを消すか、同じ名前で上書きしてください。";
+                return Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSaveFull, "プレイリストは {0} 本までです。どれかを消すか、同じ名前で上書きしてください。",
+                           "" + SmartMediaPlatform.World.Udon.UdonPlaylistShelf.MaxPlaylists);
             }
 
             if (result == SmartMediaPlatform.World.Udon.UdonPlaylistShelf.ResultTooLarge)
             {
-                return "保存できる量を超えます。曲を減らしてから保存してください。";
+                return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSaveTooLarge, "保存できる量を超えます。曲を減らしてから保存してください。");
             }
 
             if (result == SmartMediaPlatform.World.Udon.UdonPlaylistShelf.ResultNotReady)
@@ -1355,7 +1454,7 @@ namespace SmartMediaPlatform.World.Udon.UI
                 return Shelf != null ? Shelf.NotReadyMessage() : "";
             }
 
-            return "保存できませんでした。";
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSaveFailed, "保存できませんでした。");
         }
 
         /// <summary>保存ボタンの文字を、いま押したら起きることに合わせる。</summary>
@@ -1365,7 +1464,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             string label = Shelf.IsReady
                 ? Shelf.SaveLabel(Shelf.SaveTargetName(TypedName(ReadNameField()), _rememberedName))
-                : "読み込み中…";
+                : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KLoading, "読み込み中…");
 
             if (SaveLabel.text != label) SaveLabel.text = label;
         }
@@ -1734,31 +1833,34 @@ namespace SmartMediaPlatform.World.Udon.UI
         /// </summary>
         public string TabLabel()
         {
-            if (Source == SourceQueue) return "再生予定";
-            if (Source == SourceRelated) return "おすすめ";
-            if (Source == SourceArtist) return "アーティスト";
-            if (Source == SourceFavorite) return "お気に入り";
-            if (Source == SourceHistory) return "履歴";
-            if (Source == SourcePlaylist) return "プレイリスト";
-            return "曲";
+            if (Source == SourceQueue) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabQueue, "再生予定");
+            if (Source == SourceRelated) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabRelated, "おすすめ");
+            if (Source == SourceArtist) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabArtist, "アーティスト");
+            if (Source == SourceFavorite) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabFavorite, "お気に入り");
+            if (Source == SourceHistory) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabHistory, "履歴");
+            if (Source == SourcePlaylist) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabPlaylist, "プレイリスト");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabSongs, "曲");
         }
 
         public string EffectiveHeader()
         {
-            if (HeaderLabel != null && HeaderLabel.Length > 0) return HeaderLabel;
+            if (HeaderLabel != null && HeaderLabel.Length > 0)
+            {
+                return Localizer != null ? Localizer.FromJa(HeaderLabel) : HeaderLabel;
+            }
 
-            if (Source == SourceQueue) return "再生予定";
-            if (Source == SourceRelated) return "おすすめ";
-            if (Source == SourceArtist) return "アーティスト";
-            if (Source == SourceFavorite) return "お気に入り";
-            if (Source == SourceHistory) return "さっき聴いた曲";
-            if (Source == SourcePlaylist) return "プレイリスト";
+            if (Source == SourceQueue) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabQueue, "再生予定");
+            if (Source == SourceRelated) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabRelated, "おすすめ");
+            if (Source == SourceArtist) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabArtist, "アーティスト");
+            if (Source == SourceFavorite) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabFavorite, "お気に入り");
+            if (Source == SourceHistory) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KHeaderHistory, "さっき聴いた曲");
+            if (Source == SourcePlaylist) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabPlaylist, "プレイリスト");
 
             // アーティストを選んでいるなら、その名前をそのまま見出しにする。
             // 「すべての曲」と出したまま 1 組しか並んでいないのは嘘になります。
             if (ArtistFilter != null && ArtistFilter.Length > 0) return ArtistFilter;
 
-            return "曲";
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KTabSongs, "曲");
         }
 
         /// <summary>
@@ -1776,30 +1878,30 @@ namespace SmartMediaPlatform.World.Udon.UI
                 bool playing = Session != null && Session.CurrentIndex >= 0;
 
                 return playing
-                    ? "関連する曲はありません"
-                    : "曲を再生すると、似た曲がここに出ます";
+                    ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRelatedNone, "関連する曲はありません")
+                    : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRelatedHint, "曲を再生すると、似た曲がここに出ます");
             }
 
             // Phase7-3 から、再生予定は「人が入れたものだけ」が並びます。
             // 何もしなければ空なのがふつうなので、入れ方を書いておきます。
-            if (Source == SourceQueue) return "再生予定はありません(一覧の ＋ で追加)";
+            if (Source == SourceQueue) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KQueueEmpty, "再生予定はありません(一覧の ＋ で追加)");
 
             if (Source == SourcePlaylist)
             {
-                if (Shelf != null && !Shelf.IsReady) return "保存してあるプレイリストを読み込み中です…";
+                if (Shelf != null && !Shelf.IsReady) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlaylistLoading, "保存してあるプレイリストを読み込み中です…");
 
                 // 何をすれば入るのかを書く。「ありません」だけでは次の手が分からない。
-                return "まだありません。曲を再生予定に入れて「保存」を押すと、ここに残ります";
+                return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlaylistEmpty, "まだありません。曲を再生予定に入れて「保存」を押すと、ここに残ります");
             }
 
             // 検索で 0 件なのと、そもそも 1 曲も無いのは別のこと。
             // 前者は打ち直せばよく、後者は Catalog Builder で入れる話になる。
             if (_query != null && _query.Trim().Length > 0)
             {
-                return "「" + _query.Trim() + "」に合う曲はありません";
+                return Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSearchNone, "「{0}」に合う曲はありません", _query.Trim());
             }
 
-            return "曲がまだ入っていません";
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KNoSongs, "曲がまだ入っていません");
         }
 
         private void RefreshChrome(int total, int rows)
@@ -1812,6 +1914,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             RefreshStickyChannel();
             RefreshSaveLabel();
+            RefreshArtistScopeButton();
 
             // 並べ替えのボタンに、いまの並びを書く(お気に入りタブだけ)。
             if (SortLabel != null && Profile != null)
@@ -1828,8 +1931,8 @@ namespace SmartMediaPlatform.World.Udon.UI
             {
                 // 「7〜12 / 24 件」。総数だけでなく、いま何番目を見ているかまで出す。
                 string label = total <= 0
-                    ? "0 件"
-                    : (Offset + 1) + "〜" + (Offset + filled) + " / " + total + " 件";
+                    ? Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRangeZero, "0 件")
+                    : Tr3(SmartMediaPlatform.World.Udon.UdonLocalizer.KRange, "{0}〜{1} / {2} 件", "" + (Offset + 1), "" + (Offset + filled), "" + total);
 
                 if (RangeText.text != label) RangeText.text = label;
             }
@@ -1884,7 +1987,7 @@ namespace SmartMediaPlatform.World.Udon.UI
             {
                 // 「次に何がかかるか」がいちばん知りたいこと。数字より言葉で書く。
                 if (position == 0) return "♪";
-                if (position == 1) return "次";
+                if (position == 1) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KIndexNext, "次");
 
                 return "" + position;
             }
@@ -1996,13 +2099,25 @@ namespace SmartMediaPlatform.World.Udon.UI
             if (!ok && Controller != null && Controller.LastDenied)
             {
                 Panel.SetStatus(Controller.Sync != null
-                    ? Controller.Sync.DenyReason() + "。"
-                    : "いまは操作できません。");
+                    ? Controller.Sync.DenyReason()
+                    : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KDenyGeneric, "いまは操作できません。"));
                 return;
             }
 
-            string subject = title == null || title.Length == 0 ? what : title + " を " + what;
-            Panel.SetStatus(ok ? subject + "しました。" : subject + "できませんでした。");
+            // 語順が言語で違うので、文ごと引く(2026-12-15)。
+            bool titled = title != null && title.Length > 0;
+            if (ok)
+            {
+                Panel.SetStatus(titled
+                    ? Tr2(SmartMediaPlatform.World.Udon.UdonLocalizer.KDoneTitled, "{1} を {0}しました。", what, title)
+                    : Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KDone, "{0}しました。", what));
+            }
+            else
+            {
+                Panel.SetStatus(titled
+                    ? Tr2(SmartMediaPlatform.World.Udon.UdonLocalizer.KFailTitled, "{1} を {0}できませんでした。", what, title)
+                    : Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KFail, "{0}できませんでした。", what));
+            }
         }
 
         private void SetActive(GameObject target, bool value)

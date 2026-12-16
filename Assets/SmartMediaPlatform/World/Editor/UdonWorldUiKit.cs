@@ -664,6 +664,7 @@ namespace SmartMediaPlatform.World.EditorTools
         public static bool AddInteract(
             Button button, UdonSharpBehaviour target, string eventName, string caption)
         {
+            if (!UseInteract) return false;
             if (button == null || target == null) return false;
 
             GameObject host = button.gameObject;
@@ -751,6 +752,25 @@ namespace SmartMediaPlatform.World.EditorTools
         /// </summary>
         public const bool ShowInteractText = false;
 
+        /// <summary>
+        /// <b>「使う」の当たり判定を付けるか。</b>2026-12-07。
+        ///
+        /// false にすると、ボタン・バー・入力欄は<b>uGUI(VRChat の UI ポインター)だけ</b>で操作する形に組みます。
+        /// VR でレーザーが出て、指したボタンが明るくなり、バーをつまんで動かせる、普通のワールドと同じ操作です。
+        /// 以前この形が実機で効かなかったので「使う」に切り替えましたが、原因の候補として
+        /// <list type="bullet">
+        /// <item>「使う」の当たり判定がパネルの前に何百個も並び、レーザーをさえぎっていた</item>
+        /// <item>Canvas の当たり判定が「すり抜ける」(trigger)型で、UI ポインターに拾われていなかった</item>
+        /// </list>
+        /// があるので、試し用のパネルでは両方を外します(<see cref="WorldCanvas"/> も参照)。
+        ///
+        /// <b>2026-12-08 から既定は false(レーザー式)です。</b>本当の原因は Canvas に VRC Ui Shape が
+        /// 付いていなかったことで(<see cref="UiShapeType"/>)、付けたら実機の VR・デスクトップ・スマホで
+        /// ボタン・つまみ・入力欄が全部動きました。「使う」の当たり判定は要らなくなりました。
+        /// 「使う」式に戻したいときだけ、組み立てる間 true にしてください。
+        /// </summary>
+        public static bool UseInteract = false;
+
         /// <summary>「使う」が届く距離(m)。</summary>
         public const float InteractDistance = 5f;
 
@@ -777,6 +797,9 @@ namespace SmartMediaPlatform.World.EditorTools
             bool invert, UdonSharpBehaviour target, string eventName, string caption)
         {
             if (segments < 2) segments = 2;
+
+            // レーザーで操作する形では、バーは uGUI のつまみで動かすので、区画は並べない。
+            if (!UseInteract) return null;
 
             RectTransform root = Place(parent, name, x, y, width, height);
 
@@ -868,6 +891,9 @@ namespace SmartMediaPlatform.World.EditorTools
             Transform parent, string name, float x, float y, float width, float height,
             UdonSharpBehaviour target, string eventName, string caption)
         {
+            // レーザーで操作する形では、入力欄や行そのものが uGUI で押されるので要らない。
+            if (!UseInteract) return null;
+
             RectTransform rect = Place(parent, name, x, y, width, height);
 
             // 一段手前に出して、下にある部品との取り合いを避ける。
@@ -917,6 +943,7 @@ namespace SmartMediaPlatform.World.EditorTools
 
             // uGUI 側(将来ポインターが通るようになったとき用)。
             Bind(button, target, eventName);
+            if (!UseInteract) return button;
 
             GameObject host = button.gameObject;
             var rect = host.GetComponent<RectTransform>();
@@ -1045,7 +1072,10 @@ namespace SmartMediaPlatform.World.EditorTools
             //    <b>つまみ・スクロール・音量が実機でまったく動かない</b>状態が続いていました
             //    (押せるものは押せるので、原因が見えにくい)。
             var collider = go.AddComponent<BoxCollider>();
-            collider.isTrigger = true;
+
+            // 「使う」で操作する形では、すり抜ける当たり判定にする(体がぶつからないように)。
+            // レーザーで操作する形では、UI ポインターが拾えるよう、すり抜けない当たり判定にする。
+            collider.isTrigger = UseInteract;
             collider.size = new Vector3(width, height, 0.01f / metersPerPixel);
             collider.center = Vector3.zero;
 
@@ -1065,7 +1095,7 @@ namespace SmartMediaPlatform.World.EditorTools
             //    型は SDK の版で名前空間が変わることがあるので、
             //    名前で探します。見つからなければ、Editor 確認用として
             //    そのまま進めます(実機では要調査、とログに残す)。
-            Type shapeType = FindTypeByName("VRC_UiShape") ?? FindTypeByName("VRCUiShape");
+            Type shapeType = UiShapeType();
             if (shapeType != null)
             {
                 go.AddComponent(shapeType);
@@ -1151,7 +1181,7 @@ namespace SmartMediaPlatform.World.EditorTools
         {
             if (root == null) return 0;
 
-            Type shapeType = FindTypeByName("VRC_UiShape") ?? FindTypeByName("VRCUiShape");
+            Type shapeType = UiShapeType();
             if (shapeType == null) return 0;
 
             var canvases = root.GetComponentsInChildren<Canvas>(true);
@@ -1160,6 +1190,10 @@ namespace SmartMediaPlatform.World.EditorTools
             foreach (var canvas in canvases)
             {
                 if (canvas == null || canvas.renderMode != RenderMode.WorldSpace) continue;
+
+                // 古い型(土台の VRC_UiShape)だけが付いていたら、外して付け直す。
+                RemoveLegacyUiShape(canvas.gameObject, shapeType);
+
                 if (canvas.GetComponent(shapeType) != null) continue;
 
                 canvas.gameObject.AddComponent(shapeType);
@@ -1167,6 +1201,41 @@ namespace SmartMediaPlatform.World.EditorTools
             }
 
             return added;
+        }
+
+        /// <summary>
+        /// <b>Canvas に付ける「VRC Ui Shape」の型。</b>2026-12-08 に探す順を入れ替えました。
+        ///
+        /// 名前の似た型が 2 つあります。
+        /// <list type="bullet">
+        /// <item><c>VRCUiShape</c>(<c>VRC.SDK3.Components</c>)…… いまの VRChat(SDK3)のワールド用。Inspector では「VRC Ui Shape」</item>
+        /// <item><c>VRC_UiShape</c>(<c>VRC.SDKBase</c>)…… その土台</item>
+        /// </list>
+        /// 以前は<b>土台のほうを先に探して付けていました</b>。土台だけでは、実機で Canvas が UI として
+        /// 扱われない可能性があり、「ワールドの UI(つまみ・レーザー)が一度も効かなかった」原因候補です。
+        /// </summary>
+        public static Type UiShapeType()
+        {
+            return FindTypeByName("VRCUiShape") ?? FindTypeByName("VRC_UiShape");
+        }
+
+        /// <summary>
+        /// 土台の型(<c>VRC_UiShape</c> そのもの)が付いていれば外す。<paramref name="preferred"/> が土台なら何もしない。
+        /// </summary>
+        /// <returns>外したら true。</returns>
+        public static bool RemoveLegacyUiShape(GameObject target, Type preferred)
+        {
+            if (target == null || preferred == null || preferred.Name == "VRC_UiShape") return false;
+
+            bool removed = false;
+            foreach (var component in target.GetComponents<Component>())
+            {
+                if (component == null || component.GetType().Name != "VRC_UiShape") continue;
+
+                UnityEngine.Object.DestroyImmediate(component, true);
+                removed = true;
+            }
+            return removed;
         }
     }
 }

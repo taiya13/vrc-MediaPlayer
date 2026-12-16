@@ -27,6 +27,34 @@ namespace SmartMediaPlatform.World.Udon.UI
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonMediaTabs : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         [Header("切り替える一覧(並びがタブの並び)")]
         public UdonMediaListView[] Lists;
 
@@ -203,6 +231,7 @@ namespace SmartMediaPlatform.World.Udon.UI
                     string fixedLabel = FixedLabels != null && i < FixedLabels.Length
                         ? FixedLabels[i]
                         : "";
+                    if (Localizer != null && fixedLabel.Length > 0) fixedLabel = Localizer.FromJa(fixedLabel);
 
                     if (fixedLabel.Length > 0 && Labels[i].text != fixedLabel)
                     {

@@ -30,6 +30,34 @@ namespace SmartMediaPlatform.World.Udon
     [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
     public class UdonPlayerOptions : UdonSharpBehaviour
     {
+
+        // ───────── 言葉(2026-12-15)─────────
+
+        [Tooltip("パネルの言葉(日本語・英語・中国語・韓国語)。空なら日本語のまま。UdonMediaPanel が入れる")]
+        public SmartMediaPlatform.World.Udon.UdonLocalizer Localizer;
+
+        private string Tr(int key, string ja)
+        {
+            return Localizer != null ? Localizer.T(key) : ja;
+        }
+
+        private string Tr1(int key, string ja, string a)
+        {
+            return Localizer != null ? Localizer.F1(key, a) : ja.Replace("{0}", a);
+        }
+
+        private string Tr2(int key, string ja, string a, string b)
+        {
+            return Localizer != null ? Localizer.F2(key, a, b) : ja.Replace("{0}", a).Replace("{1}", b);
+        }
+
+        private string Tr3(int key, string ja, string a, string b, string c)
+        {
+            return Localizer != null
+                ? Localizer.F3(key, a, b, c)
+                : ja.Replace("{0}", a).Replace("{1}", b).Replace("{2}", c);
+        }
+
         [Header("つなぎ先")]
         public UdonPlayerSession Session;
 
@@ -118,6 +146,21 @@ namespace SmartMediaPlatform.World.Udon
             _externalText = new string[ExternalCapacity];
         }
 
+        /// <summary>
+        /// <b>予定・繰り返し・おやすみを持っている「…」。</b>2026-12-13。
+        ///
+        /// パネルは何枚でも置けますが、本体(<see cref="UdonPlayerSession.Options"/>)が見るのは
+        /// <b>最初につながった 1 つだけ</b>です。ほかのパネルの「…」は、
+        /// 打ち込まれた URL を読むところまでを自分でやり、<b>中身はここへ預けます</b>。
+        /// 以前はパネルごとに別の予定を持っていて、本体が見ていないパネルで積んだ URL が
+        /// 一覧には出るのに流れませんでした。
+        /// </summary>
+        public UdonPlayerOptions Shared()
+        {
+            if (Session != null && Session.Options != null) return Session.Options;
+            return this;
+        }
+
         // ───────── 開け閉て ─────────
 
         public void Toggle()
@@ -152,14 +195,14 @@ namespace SmartMediaPlatform.World.Udon
             VRCUrl url = ReadUrl();
             if (url == null)
             {
-                SetStatus("URL を入れてください");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KEnterUrl, "URL を入れてください"));
                 return;
             }
 
             if (!BeginControl()) return;
 
-            if (StartExternal(url)) SetStatus("URL の動画を再生します");
-            else SetStatus("再生できませんでした");
+            if (Shared().StartExternal(url)) SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlPlaying, "URL の動画を再生します"));
+            else SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KPlayFailed, "再生できませんでした"));
 
             EndControl();
         }
@@ -172,37 +215,72 @@ namespace SmartMediaPlatform.World.Udon
             VRCUrl url = ReadUrl();
             if (url == null)
             {
-                SetStatus("URL を入れてください");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KEnterUrl, "URL を入れてください"));
                 return;
             }
 
-            // ── 同じ URL を続けて積まない。
-            //    URL 欄は Udon から空にできないので、押し直すと同じものが何度も入ります。
-            string text = url.Get();
-            for (int i = 0; i < _externalCount; i++)
-            {
-                if (_externalText[i] == text)
-                {
-                    SetStatus("この URL はもう再生予定に入っています");
-                    return;
-                }
-            }
+            // 積む先は、本体が見ている 1 つ(このパネルの「…」とは限らない)。
+            UdonPlayerOptions shared = Shared();
 
-            if (_externalCount >= ExternalCapacity)
+            int check = shared.CheckAddExternal(url.Get());
+            if (check == AddDuplicate)
             {
-                SetStatus("URL はこれ以上積めません(" + ExternalCapacity + " 件まで)");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlDuplicate, "この URL はもう再生予定に入っています"));
+                return;
+            }
+            if (check == AddFull)
+            {
+                SetStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlFull, "URL はこれ以上積めません({0} 件まで)", "" + ExternalCapacity));
                 return;
             }
 
             if (!BeginControl()) return;
 
+            shared.AddExternal(url);
+
+            SetStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KUrlQueued, "URL を再生予定に入れました(URL {0} 件)", "" + shared.ExternalCount));
+
+            EndControl();
+        }
+
+        /// <summary>積めるときの答え。</summary>
+        public const int AddOk = 0;
+
+        /// <summary>同じ URL がもう入っている。</summary>
+        public const int AddDuplicate = 1;
+
+        /// <summary>いっぱいで積めない。</summary>
+        public const int AddFull = 2;
+
+        /// <summary>この URL を積めるか(積みはしない)。</summary>
+        public int CheckAddExternal(string text)
+        {
+            EnsureInitialized();
+
+            // ── 同じ URL を続けて積まない。
+            //    URL 欄は Udon から空にできないので、押し直すと同じものが何度も入ります。
+            for (int i = 0; i < _externalCount; i++)
+            {
+                if (_externalText[i] == text) return AddDuplicate;
+            }
+
+            if (_externalCount >= ExternalCapacity) return AddFull;
+            return AddOk;
+        }
+
+        /// <summary>あとで流す URL を 1 つ積む。積めたら true。</summary>
+        public bool AddExternal(VRCUrl url)
+        {
+            EnsureInitialized();
+            if (url == null) return false;
+
+            string text = url.Get();
+            if (CheckAddExternal(text) != AddOk) return false;
+
             _external[_externalCount] = url;
             _externalText[_externalCount] = text;
             _externalCount++;
-
-            SetStatus("URL を再生予定に入れました(URL " + _externalCount + " 件)");
-
-            EndControl();
+            return true;
         }
 
         // ───────── 同期(2026-09-28)─────────
@@ -429,8 +507,11 @@ namespace SmartMediaPlatform.World.Udon
             return text == null ? "" : text;
         }
 
-        /// <summary>URL を鳴らす。「いま鳴っているもの」を URL に切り替えてから、動画プレイヤーへ渡す。</summary>
-        private bool StartExternal(VRCUrl url)
+        /// <summary>
+        /// URL を鳴らす。「いま鳴っているもの」を URL に切り替えてから、動画プレイヤーへ渡す。
+        /// ほかのパネルの「…」からも、<see cref="Shared"/> を通して呼ばれます。
+        /// </summary>
+        public bool StartExternal(VRCUrl url)
         {
             // カタログの曲ではないので、上位の「いま鳴っているもの」を URL に切り替えます。
             // 重ねている最中なら、ここで裏の曲がやめになります。
@@ -462,6 +543,15 @@ namespace SmartMediaPlatform.World.Udon
         /// <summary>切 → 1 曲 → 再生予定 → 切 …… と送る。</summary>
         public void CycleRepeat()
         {
+            // 繰り返しも 1 か所に持つ(パネルごとに違う表示にならないように)。
+            UdonPlayerOptions shared = Shared();
+            if (shared != this)
+            {
+                shared.CycleRepeat();
+                RefreshLabels();
+                return;
+            }
+
             RepeatMode++;
             if (RepeatMode > RepeatQueue) RepeatMode = RepeatOff;
 
@@ -471,9 +561,9 @@ namespace SmartMediaPlatform.World.Udon
 
         public string RepeatLabelText()
         {
-            if (RepeatMode == RepeatOne) return "繰り返し:1 曲";
-            if (RepeatMode == RepeatQueue) return "繰り返し:再生予定";
-            return "繰り返し:切";
+            if (RepeatMode == RepeatOne) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRepeatOne, "繰り返し:1 曲");
+            if (RepeatMode == RepeatQueue) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRepeatQueue, "繰り返し:再生予定");
+            return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KRepeatOff, "繰り返し:切");
         }
 
         /// <summary>いまの設定を Session へ映す。</summary>
@@ -500,17 +590,17 @@ namespace SmartMediaPlatform.World.Udon
         {
             if (Sync == null || !Sync.Enabled)
             {
-                SetStatus("同期していないので、切り替えるものがありません");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KNoSyncSwitch, "同期していないので、切り替えるものがありません"));
                 return;
             }
 
             if (!Sync.IsLocalMaster())
             {
-                SetStatus("操作できる人を変えられるのは、マスターだけです");
+                SetStatus(Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KMasterOnlySwitch, "操作できる人を変えられるのは、マスターだけです"));
                 return;
             }
 
-            if (Sync.CycleAccessPolicy()) SetStatus(Sync.AccessLabel() + " にしました");
+            if (Sync.CycleAccessPolicy()) SetStatus(Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessChanged, "{0} にしました", Sync.AccessLabel()));
             RefreshLabels();
         }
 
@@ -519,6 +609,15 @@ namespace SmartMediaPlatform.World.Udon
         /// <summary>切 → 15 → 30 → 60 → 90 → この曲の終わり → 切 …… と送る。</summary>
         public void CycleSleep()
         {
+            // おやすみも 1 か所に持つ。本体が「この曲で止めるか」を聞くのはそこだけです。
+            UdonPlayerOptions shared = Shared();
+            if (shared != this)
+            {
+                shared.CycleSleep();
+                RefreshLabels();
+                return;
+            }
+
             if (SleepMinutes == SleepOff) SleepMinutes = 15;
             else if (SleepMinutes == 15) SleepMinutes = 30;
             else if (SleepMinutes == 30) SleepMinutes = 60;
@@ -532,13 +631,13 @@ namespace SmartMediaPlatform.World.Udon
 
         public string SleepLabelText()
         {
-            if (SleepMinutes == SleepAfterTrack) return "おやすみ:この曲で";
-            if (SleepMinutes <= 0) return "おやすみ:切";
+            if (SleepMinutes == SleepAfterTrack) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSleepTrack, "おやすみ:この曲で");
+            if (SleepMinutes <= 0) return Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KSleepOff, "おやすみ:切");
 
             int remain = Mathf.CeilToInt((_sleepDeadline - Time.time) / 60f);
             if (remain < 0) remain = 0;
 
-            return "おやすみ:あと " + remain + " 分";
+            return Tr1(SmartMediaPlatform.World.Udon.UdonLocalizer.KSleepLeft, "おやすみ:あと {0} 分", "" + remain);
         }
 
         /// <summary>
@@ -585,20 +684,20 @@ namespace SmartMediaPlatform.World.Udon
         {
             if (RepeatLabel != null)
             {
-                string repeat = RepeatLabelText();
+                string repeat = Shared().RepeatLabelText();
                 if (RepeatLabel.text != repeat) RepeatLabel.text = repeat;
             }
 
             if (SleepLabel != null)
             {
-                string sleep = SleepLabelText();
+                string sleep = Shared().SleepLabelText();
                 if (SleepLabel.text != sleep) SleepLabel.text = sleep;
             }
 
             // 誰が操作できるかは、マスターが切り替えると同期で変わるので、書き直しのたびに合わせる。
             if (AccessLabel != null)
             {
-                string access = Sync != null ? Sync.AccessLabel() : "操作できる人:同期なし";
+                string access = Sync != null ? Sync.AccessLabel() : Tr(SmartMediaPlatform.World.Udon.UdonLocalizer.KAccessNoSync, "操作できる人:同期なし");
                 if (AccessLabel.text != access) AccessLabel.text = access;
             }
         }

@@ -186,7 +186,7 @@ namespace SmartMediaPlatform.World.Udon.UI
         /// <b>「見出しが何個要るか」を先に知らないと行を用意できません</b>。
         /// 検索でチャンネルが減れば見出しも減るので、それは決められません。
         /// </summary>
-        public void ShowHeader(string channel, int count, bool expanded, bool selected)
+        public void ShowHeader(string channel, string countText, bool expanded, bool selected)
         {
             _empty = false;
             _nowPlaying = false;
@@ -206,7 +206,7 @@ namespace SmartMediaPlatform.World.Udon.UI
 
             SetActive(HeaderBand, true);
             SetText(HeaderText, channel);
-            SetText(HeaderCountText, count + " 曲");
+            SetText(HeaderCountText, countText);   // 「12 曲」は一覧が言語に合わせて作る(2026-12-15)
 
             // ▼ は開いている、▶ はたたんでいる。世の中の折りたたみと同じ向き。
             SetText(HeaderArrowText, expanded ? "▼" : "▶");

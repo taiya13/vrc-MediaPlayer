@@ -375,10 +375,11 @@ namespace SmartMediaPlatform.World.EditorTools
             {
                 // 幅は 400 で足ります。ここを textWidth いっぱいにすると、
                 // 同じ行の右端に置く「操作している人」と枠が重なります。
-                UdonWorldUiKit.Label(
+                view.KickerText = UdonWorldUiKit.FittedLabel(
                     section, "Kicker", 0f, 4f, 400f, kickerHeight,
-                    UdonMediaTheme.TextCaption, TextAnchor.LowerLeft,
-                    UdonMediaTheme.TextMuted).text = "い ま 流 れ て い る";
+                    UdonMediaTheme.TextCaption, 12, TextAnchor.LowerLeft,
+                    UdonMediaTheme.TextMuted);
+                view.KickerText.text = view.KickerLabel;
             }
 
             // ── 曲名。<b>この画面でいちばん大きい文字</b>。
@@ -577,9 +578,11 @@ namespace SmartMediaPlatform.World.EditorTools
             // ── <b>透けない板にします</b>(2026-09-28)。
             //    半透明だと、下の一覧・音量・ボタンの文字が透けて混ざり、どちらも読めませんでした。
             //    ボタンの面も板より一段暗くして、形が見えるようにします。
+            // レーザーで操作する形では、シートの地がポインターを受け止める
+            // (ボタンの隙間を押したときに、奥の一覧まで抜けないように)。
             UdonWorldUiKit.GlassCard(
                 sheet, "Back", 0f, 0f, width, sheetHeight,
-                UdonMediaTheme.SheetSolid, UdonMediaTheme.RadiusLarge).raycastTarget = false;
+                UdonMediaTheme.SheetSolid, UdonMediaTheme.RadiusLarge).raycastTarget = !UdonWorldUiKit.UseInteract;
 
             // つまんで下ろす取っ手。<b>形だけ</b>ですが、
             // 「これは下から出てきた板だ」と伝えるのはこの 1 本です。
@@ -1372,6 +1375,31 @@ namespace SmartMediaPlatform.World.EditorTools
             view.ScrollUpButton = up.gameObject;
             view.ScrollDownButton = down.gameObject;
 
+            // ── 「〇〇だけ流す」(2026-12-07)。曲の一覧だけ、件数と ▲▲ のあいだに置く。
+            //    レールでアーティストを選んだときと、限定しているときだけ出ます。
+            if (source == UdonMediaListView.SourceLibrary)
+            {
+                float scopeX = 300f + UdonMediaTheme.Space2;
+                float scopeWidth = homeX - UdonMediaTheme.Space2 - scopeX;
+
+                Button scope = UdonWorldUiKit.HitArea(
+                    page, "ArtistScope", scopeX, footerY, scopeWidth, FooterHeight, UdonMediaTheme.Surface);
+                UdonWorldUiKit.ApplyRadius(scope.targetGraphic as Image, radius);
+                UdonWorldUiKit.AddGlassEdge(scope.targetGraphic as Image, scopeWidth, radius);
+
+                Text scopeLabel = UdonWorldUiKit.FittedLabel(
+                    scope.transform, "Label", UdonMediaTheme.Space2, 0f,
+                    scopeWidth - UdonMediaTheme.Space2 * 2f, FooterHeight,
+                    UdonMediaTheme.TextCaption, 12, TextAnchor.MiddleCenter, UdonMediaTheme.TextPrimary);
+                scopeLabel.text = "▶ このアーティストだけ流す";
+
+                view.ArtistScopeButton = scope.gameObject;
+                view.ArtistScopeLabel = scopeLabel;
+
+                UdonWorldUiKit.Wire(scope, view, "ToggleArtistScope", "このアーティストだけ流す");
+                scope.gameObject.SetActive(false);
+            }
+
             UdonWorldUiKit.Wire(home, view, "ScrollHome", "再生中 / 先頭へ");
             UdonWorldUiKit.Wire(up, view, "ScrollUp", "上へ(続けて押すと速い)");
             UdonWorldUiKit.Wire(down, view, "ScrollDown", "下へ(続けて押すと速い)");
@@ -2081,6 +2109,9 @@ namespace SmartMediaPlatform.World.EditorTools
             {
                 if (panel.Lists[i] != null) panel.Lists[i].Panel = panel;
             }
+
+            // ── 言語切り替え(2026-12-15):右上の「Language」つまみと、言い換える文字の登録。
+            SmartMediaLanguageTool.SetUp(panel);
 
             // ── 「…」シートは<b>いちばん最後に描く</b>(Phase8-2)。
             if (transport != null && transport.MoreSheet != null)

@@ -33,6 +33,10 @@ namespace VRC.SDKBase
         public bool isMaster;
         public bool IsValid() { return false; }
         public static VRCPlayerApi GetPlayerById(int id) { return null; }
+
+        // VRChat の表示言語(RFC 5646。例: en / ja / zh-CN)。検査ではここに入れた値を返す。
+        public static string SimLanguage = "ja";
+        public static string GetCurrentLanguage() { return SimLanguage; }
     }
 
     public class VRC_SceneDescriptor : MonoBehaviour { }
@@ -114,6 +118,7 @@ namespace VRC.SDK3.Video.Components
 {
     public class VRCUnityVideoPlayer : VRC.SDK3.Video.Components.Base.BaseVRCVideoPlayer
     {
+        [UnityEngine.SerializeField] private UnityEngine.AudioSource[] targetAudioSources = new UnityEngine.AudioSource[0];
         public override bool IsPlaying { get { return false; } }
         public override bool IsReady { get { return false; } }
         public override bool Loop { get; set; }
